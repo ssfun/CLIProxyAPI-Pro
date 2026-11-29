@@ -7250,7 +7250,7 @@ pinned_lock_block = '''\tm.mu.Lock()
 \t}
 \tif auth, ok := m.auths[result.AuthID]; ok && auth != nil {
 '''
-pinned_lock_pos = auth_conductor_text.rfind(pinned_lock_anchor)
+pinned_lock_pos = auth_conductor_text.find(pinned_lock_anchor)
 if pinned_lock_pos >= 0 and pinned_lock_block not in auth_conductor_text[pinned_lock_pos:]:
     auth_conductor_text = auth_conductor_text[:pinned_lock_pos] + pinned_lock_block + auth_conductor_text[pinned_lock_pos + len(pinned_lock_anchor):]
 write(auth_conductor, auth_conductor_text)
