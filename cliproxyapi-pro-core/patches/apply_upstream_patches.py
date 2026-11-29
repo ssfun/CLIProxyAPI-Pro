@@ -3359,6 +3359,8 @@ insert_before(
 \t\t}
 \t}
 \treturn req
+}
+
 ''',
     'func normalizeHomeLocalPluginExecutorRequest(',
 )
