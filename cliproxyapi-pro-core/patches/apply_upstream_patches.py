@@ -3347,11 +3347,18 @@ insert_before(
 \tif len(req.Payload) > 0 {
 \t\tif updated, errSet := ojson.SetBytes(req.Payload, "model", req.Model); errSet == nil {
 \t\t\treq.Payload = updated
+\t\t} else if updated, errSet := ojson.SetBytes(req.Payload, "request.model", req.Model); errSet == nil {
+\t\t\treq.Payload = updated
 \t\t}
 \t}
-\tif opts != nil && len(opts.OriginalRequest) > 0 {\n\t\tif updated, errSet := ojson.SetBytes(opts.OriginalRequest, "model", req.Model); errSet == nil {\n\t\t\topts.OriginalRequest = updated\n\t\t}\n\t}\n\t\treturn req
-}
-
+\tif opts != nil && len(opts.OriginalRequest) > 0 {
+\t\tif updated, errSet := ojson.SetBytes(opts.OriginalRequest, "model", req.Model); errSet == nil {
+\t\t\topts.OriginalRequest = updated
+\t\t} else if updated, errSet := ojson.SetBytes(opts.OriginalRequest, "request.model", req.Model); errSet == nil {
+\t\t\topts.OriginalRequest = updated
+\t\t}
+\t}
+\treturn req
 ''',
     'func normalizeHomeLocalPluginExecutorRequest(',
 )
