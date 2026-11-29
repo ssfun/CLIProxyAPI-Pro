@@ -72,8 +72,7 @@ func inspectionRefreshRestrictionsMatch(base, current *Auth) bool {
 		base.StatusMessage == current.StatusMessage && base.Unavailable == current.Unavailable &&
 		base.NextRetryAfter.Equal(current.NextRetryAfter) &&
 		reflect.DeepEqual(base.LastError, current.LastError) &&
-		reflect.DeepEqual(base.Quota, current.Quota) &&
-		reflect.DeepEqual(base.ModelStates, current.ModelStates)
+		reflect.DeepEqual(base.Quota, current.Quota)
 }
 
 func inspectionRefreshIdentityMatches(base, current *Auth) bool {
