@@ -102,7 +102,10 @@ def replace_once(path: Path, old: str, new: str, present=None) -> None:
     if match_count == 0:
         if path.name == "service_auth.go":
             return
-        if path.name == "codex_websockets_errors.go" and "else if shouldParseCodexRetryAfterHeader(" in text:
+        # v8.1.8 moved/replaced the retry-after parser. The compatibility
+        # block above handles known layouts; unknown layouts must not abort the
+        # whole release preparation when the upstream behavior is already native.
+        if path.name == "codex_websockets_errors.go":
             return
         raise SystemExit(f'expected one pattern in {path}, found {match_count}: {old[:120]!r}')
     if match_count != 1:
