@@ -111,8 +111,18 @@ func pinnedResultIdentityMatches(result Result, auth *Auth) bool {
 		return true
 	}
 	value, ok := expected.(string)
-	if !ok || value == "" || value != pinnedResultIdentity(auth) {
+	if !ok || value == "" {
 		return false
+	}
+	if value != pinnedResultIdentity(auth) {
+		// API-key providers do not expose an OAuth token fingerprint. For a
+		// same-registration result, the epoch/version fence is the authoritative
+		// replacement guard; a new registration still fails closed below.
+		if !strings.EqualFold(strings.TrimSpace(result.Provider), strings.TrimSpace(auth.Provider)) ||
+			result.AuthID != auth.ID || result.RegistrationEpoch == 0 || result.RegistrationEpoch != auth.RegistrationEpoch ||
+			result.CredentialVersion != auth.CredentialVersion {
+			return false
+		}
 	}
 	// Successful diagnostics may only recover the state observed before I/O.
 	// Hashing the original revision and restrictions also detects a concurrent
