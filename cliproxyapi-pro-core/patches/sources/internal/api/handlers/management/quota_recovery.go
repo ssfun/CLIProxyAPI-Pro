@@ -430,6 +430,12 @@ func (s *accountInspectionScheduler) recoverQuotaWithProbeRequest(ctx context.Co
 		if !s.inspectionAuthManager().MarkPinnedResult(ctx, probeResult) {
 			return coreauth.ErrSchedulingBlockChanged
 		}
+		// MarkPinnedResult updates counters and cooldown state. Refresh the
+		// snapshot before the quota-protection CAS so the identity fence sees
+		// the committed credential, not the pre-probe clone.
+		if committed, ok := s.inspectionAuthManager().GetByID(auth.ID); ok && committed != nil {
+			auth = committed
+		}
 	}
 	// A failed request is not evidence that account-wide quota recovered.
 	// Keep the original scope even when native accounting adds a model cooldown.
