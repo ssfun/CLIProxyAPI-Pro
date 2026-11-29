@@ -7207,6 +7207,10 @@ pinned_recovery_replacement = '''\t\tif result.Success {
 \t\t\tif _, pinned := result.Options.Metadata[pinnedResultIdentityKey]; pinned {
 \t\t\t\t// A pinned successful probe is explicit evidence for recovery.
 \t\t\t\tauth.LastError = nil
+\t\t\t\tif auth.Quota.Reason == "credential_quota" && auth.Quota.NextRecoverAt.After(now) {
+\t\t\t\t\treleaseCredentialQuota(auth, auth.Clone(), now, false)
+\t\t\t\t\treleasedCredentialQuota = true
+\t\t\t\t}
 \t\t\t}
 \t\t}
 \t\twasTerminalUnauthorized := hasUnauthorizedAuthFailure(auth)\n'''
