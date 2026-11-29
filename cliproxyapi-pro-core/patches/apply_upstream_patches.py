@@ -6821,7 +6821,6 @@ if 'func (m *Manager) markResult' in read(pinned_cooldown_target):
 \tif auth, ok := m.auths[result.AuthID]; ok && auth != nil {'''
     if cooldown_anchor in cooldown_text and 'pinnedResultIdentityMatches(result, m.auths[result.AuthID])' not in cooldown_text:
         cooldown_text = cooldown_text.replace(cooldown_anchor, cooldown_guard, 1)
-    cooldown_text = cooldown_text.replace('\t\t\t} else if wasTerminalUnauthorized {', '\t\t\t} else if wasTerminalUnauthorized && result.Options.Metadata[pinnedResultIdentityKey] != nil {', 1)
     write(pinned_cooldown_target, cooldown_text)
 # v8.1.8 exposes Manager.MarkResult from the upstream cooldown implementation.
 # Keep the Pro pinned helpers, but omit their compatibility forwarding method to
@@ -7198,6 +7197,22 @@ else:
         '\t\tif result.Success {\n\t\t\tif _, pinned := result.Options.Metadata[pinnedResultIdentityKey]; pinned {\n\t\t\t\tclearAuthStateOnSuccess(auth, now)\n\t\t\t}\n\t\t\tif auth.Quota.Reason == "credential_quota"',
         'if _, pinned := result.Options.Metadata[pinnedResultIdentityKey]; pinned',
     )
+# A pinned success must be the only path that clears a terminal unauthorized state.
+# Upstream keeps the terminal branch for ordinary successes; clear the auth-level
+# error before that branch is classified so the pinned result can use the normal
+# success transition and reset the reported model state.
+auth_conductor_text = read(auth_conductor)
+pinned_recovery_anchor = '\t\twasTerminalUnauthorized := hasUnauthorizedAuthFailure(auth)\n'
+pinned_recovery_replacement = '''\t\tif result.Success {
+\t\t\tif _, pinned := result.Options.Metadata[pinnedResultIdentityKey]; pinned {
+\t\t\t\t// A pinned successful probe is explicit evidence for recovery.
+\t\t\t\tauth.LastError = nil
+\t\t\t}
+\t\t}
+\t\twasTerminalUnauthorized := hasUnauthorizedAuthFailure(auth)\n'''
+if pinned_recovery_anchor in auth_conductor_text and pinned_recovery_replacement not in auth_conductor_text:
+    write(auth_conductor, auth_conductor_text.replace(pinned_recovery_anchor, pinned_recovery_replacement, 1))
+
 replace_once(
     auth_conductor,
     '''\tvar authSnapshot *Auth
