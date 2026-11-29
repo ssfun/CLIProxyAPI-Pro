@@ -7221,37 +7221,38 @@ if pinned_recovery_anchor in auth_conductor_text and pinned_recovery_replacement
 # diagnostic fence. Apply the fence surgically without replacing upstream
 # accounting logic, and preserve the binding even when a result policy strips
 # metadata.
-pinned_binding_anchor = "\\tmodelKey := canonicalModelKey(result.Model)\\n"
-pinned_binding_block = '''\\tpinnedIdentity, hasPinnedIdentity := result.Options.Metadata[pinnedResultIdentityKey]
-\\tpinnedSnapshot, hasPinnedSnapshot := result.Options.Metadata[pinnedResultIdentityKey+".snapshot"]
+pinned_binding_anchor = "\tmodelKey := canonicalModelKey(result.Model)\n"
+pinned_binding_block = '''\tpinnedIdentity, hasPinnedIdentity := result.Options.Metadata[pinnedResultIdentityKey]
+\tpinnedSnapshot, hasPinnedSnapshot := result.Options.Metadata[pinnedResultIdentityKey+".snapshot"]
 '''
 if pinned_binding_anchor in auth_conductor_text and pinned_binding_block not in auth_conductor_text:
     auth_conductor_text = auth_conductor_text.replace(pinned_binding_anchor, pinned_binding_block + pinned_binding_anchor, 1)
 
-pinned_policy_anchor = "\\tmodelKey := canonicalModelKey(result.Model)\\n"
-pinned_policy_block = '''\\tif hasPinnedIdentity {
-\\t\\tidentity, validIdentity := pinnedIdentity.(string)
-\\t\\tsnapshot, validSnapshot := pinnedSnapshot.(string)
-\\t\\tcurrentIdentity, _ := result.Options.Metadata[pinnedResultIdentityKey].(string)
-\\t\\tcurrentSnapshot, _ := result.Options.Metadata[pinnedResultIdentityKey+".snapshot"].(string)
-\\t\\tif !hasPinnedSnapshot || !validIdentity || !validSnapshot || identity == "" || snapshot == "" || identity != currentIdentity || snapshot != currentSnapshot {
-\\t\\t\\treturn false
-\\t\\t}
-\\t}
+pinned_policy_anchor = "\tmodelKey := canonicalModelKey(result.Model)\n"
+pinned_policy_block = '''\tif hasPinnedIdentity {
+\t\tidentity, validIdentity := pinnedIdentity.(string)
+\t\tsnapshot, validSnapshot := pinnedSnapshot.(string)
+\t\tcurrentIdentity, _ := result.Options.Metadata[pinnedResultIdentityKey].(string)
+\t\tcurrentSnapshot, _ := result.Options.Metadata[pinnedResultIdentityKey+".snapshot"].(string)
+\t\tif !hasPinnedSnapshot || !validIdentity || !validSnapshot || identity == "" || snapshot == "" || identity != currentIdentity || snapshot != currentSnapshot {
+\t\t\treturn false
+\t\t}
+\t}
 '''
 if pinned_policy_anchor in auth_conductor_text and pinned_policy_block not in auth_conductor_text:
     auth_conductor_text = auth_conductor_text.replace(pinned_policy_anchor, pinned_policy_block + pinned_policy_anchor, 1)
 
-pinned_lock_anchor = "\\tm.mu.Lock()\\n\\tif auth, ok := m.auths[result.AuthID]; ok && auth != nil {\\n"
-pinned_lock_block = '''\\tm.mu.Lock()
-\\tif !pinnedResultIdentityMatches(result, m.auths[result.AuthID]) {
-\\t\\tm.mu.Unlock()
-\\t\\treturn false
-\\t}
-\\tif auth, ok := m.auths[result.AuthID]; ok && auth != nil {
+pinned_lock_anchor = "\tm.mu.Lock()\n\tif auth, ok := m.auths[result.AuthID]; ok && auth != nil {\n"
+pinned_lock_block = '''\tm.mu.Lock()
+\tif !pinnedResultIdentityMatches(result, m.auths[result.AuthID]) {
+\t\tm.mu.Unlock()
+\t\treturn false
+\t}
+\tif auth, ok := m.auths[result.AuthID]; ok && auth != nil {
 '''
-if pinned_lock_anchor in auth_conductor_text and pinned_lock_block not in auth_conductor_text:
-    auth_conductor_text = auth_conductor_text.replace(pinned_lock_anchor, pinned_lock_block, 1)
+pinned_lock_pos = auth_conductor_text.rfind(pinned_lock_anchor)
+if pinned_lock_pos >= 0 and pinned_lock_block not in auth_conductor_text[pinned_lock_pos:]:
+    auth_conductor_text = auth_conductor_text[:pinned_lock_pos] + pinned_lock_block + auth_conductor_text[pinned_lock_pos + len(pinned_lock_anchor):]
 write(auth_conductor, auth_conductor_text)
 
 replace_once(
