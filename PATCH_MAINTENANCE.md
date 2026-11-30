@@ -209,6 +209,13 @@ APIs, SDP loopback checks, and real audio/text/binary assertions remain enabled;
 the same fixture is applied to candidate and clean baseline. It can be removed
 when the upstream test isolates all four peers from host network interfaces.
 
+Baseline comparison rejects candidate build/setup failures even when the same
+package has known upstream runtime failures. A baseline that cannot build is
+unreliable and cannot authorize a passing comparison. Modern build events and
+FailedBuild diagnostics retain their exact import IDs; legacy package summaries
+require the matching package failure and do not treat arbitrary test logs as
+compiler failures.
+
 Validation entry points remain `scripts/validation/repo.sh` and
 `VALIDATION_RACE=1 VALIDATION_STATICCHECK=1 VALIDATION_INSPECTION_E2E=1
 bash scripts/validation/core.sh <clean-upstream>`. The generated diagnostics and
