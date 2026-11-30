@@ -321,6 +321,7 @@ new_customization_paths = (
 	'sdk/api/handlers/handlers_stream_cancellation_test.go',
 	'sdk/api/handlers/api_key_policy_test.go',
 	'sdk/api/handlers/api_key_policy_context_test.go',
+	'sdk/api/handlers/api_key_policy_home_test.go',
 	'sdk/auth/filestore_identity_test.go',
 	'sdk/auth/filestore_identity.go',
 	'sdk/cliproxy/auth/conductor_speed_test.go',
@@ -350,6 +351,7 @@ new_customization_paths = (
     'sdk/cliproxy/auth/inspection_refresh_test.go',
     'internal/runtime/executor/inspection_refresh_compat_test.go',
     'sdk/cliproxy/auth/pinned_execution.go',
+    'sdk/cliproxy/auth/pinned_execution_test.go',
     'sdk/cliproxy/pro_features_service_test.go',
 )
 for relative_path in new_customization_paths:
@@ -381,6 +383,7 @@ queue_go_source('internal/api/handlers/management/auth_file_metadata.go')
 queue_go_source('internal/api/server_model_policy.go')
 queue_go_source('sdk/api/handlers/api_key_policy_test.go')
 queue_go_source('sdk/api/handlers/api_key_policy_context_test.go')
+queue_go_source('sdk/api/handlers/api_key_policy_home_test.go')
 queue_go_source('sdk/api/handlers/handlers_stream_cancellation_test.go')
 queue_go_source('sdk/auth/filestore_identity_test.go')
 queue_go_source('internal/runtime/executor/api_key_policy_usage_test.go')
@@ -472,16 +475,24 @@ insert_before(
 )
 
 codex_websocket_errors = ROOT / 'internal/runtime/executor/codex_websockets_errors.go'
+# v8.1.8 classifies billing errors before selecting retry hints. Preserve that
+# effective status and the native nested-header fallback; only explicit frame
+# hints override the connection-limit fallback, as in the existing Pro contract.
+codex_websocket_status = (
+    'errCode'
+    if '\tif retryAfter := parseCodexRetryAfter(errCode, out, time.Now());' in read(codex_websocket_errors)
+    else 'status'
+)
 replace_once(
     codex_websocket_errors,
-    '''	if retryAfter := parseCodexRetryAfter(status, out, time.Now()); retryAfter != nil {
+    '''	if retryAfter := parseCodexRetryAfter(__STATUS__, out, time.Now()); retryAfter != nil {
 		statusError.retryAfter = retryAfter
 	} else if isCodexWebsocketConnectionLimitError(payload) {
-''',
+'''.replace('__STATUS__', codex_websocket_status),
     '''	now := time.Now()
-	if retryAfter := parseCodexRetryAfter(status, out, now); retryAfter != nil {
+	if retryAfter := parseCodexRetryAfter(__STATUS__, out, now); retryAfter != nil {
 		statusError.retryAfter = retryAfter
-	} else if status == http.StatusTooManyRequests && isCodexWebsocketConnectionLimitError(payload) {
+	} else if __STATUS__ == http.StatusTooManyRequests && isCodexWebsocketConnectionLimitError(payload) {
 		// Pro honours an explicit frame-level retry hint. Nested hints retain
 		// upstream's connection-limit immediate-retry precedence.
 		hasFrameRetryAfter := false
@@ -500,7 +511,7 @@ replace_once(
 			}
 		}
 	} else if isCodexWebsocketConnectionLimitError(payload) {
-''',
+'''.replace('__STATUS__', codex_websocket_status),
     'parseCodexRetryAfterHeader(headers.Get("Retry-After"), now)',
 )
 
@@ -3153,23 +3164,14 @@ replace_once(
     'issuerIdentity, _ := apikeypolicy.IdentityFromContext',
 )
 
+# ACP aliases must reach Home authorization unchanged. The native plugin adapter
+# normalizes models and request bodies only after grant.prepare installs the grant.
 handlers_routing_source = ROOT / 'sdk/api/handlers/handlers_routing.go'
 add_go_import(handlers_routing_source, '"' + import_path('internal/interfaces') + '"\n', '\tapikeypolicy "' + import_path('internal/pro/apikeypolicy') + '"\n')
 insert_before(
     handlers_routing_source,
     'func (h *BaseAPIHandler) getRequestDetails(modelName string) (providers []string, normalizedModel string, err *interfaces.ErrorMessage) {\n',
     '''func applyAPIKeyModelPolicy(h *BaseAPIHandler, ctx context.Context, modelName string, rawJSON []byte) (context.Context, string, []byte, *interfaces.ErrorMessage) {
-\tif strings.HasPrefix(modelName, "acp/") {
-\t\thomeModel := strings.TrimPrefix(modelName, "acp/")
-\t\tif h != nil && h.AuthManager != nil && h.AuthManager.HomeEnabled() {
-\t\t\tmodelName = homeModel
-\t\t\tif len(rawJSON) > 0 {
-\t\t\t\tif updated, errSet := ojson.SetBytes(rawJSON, "model", modelName); errSet == nil {
-\t\t\t\t\trawJSON = updated
-\t\t\t\t}
-\t\t\t}
-\t\t}
-\t}
 \tdecision, configured := apikeypolicy.DecisionFromContext(ctx)
 \tif !configured {
 \t\treturn ctx, modelName, rawJSON, nil
@@ -3188,11 +3190,11 @@ insert_before(
 \t\tif effectiveModel == modelName || len(rawJSON) == 0 {
 \t\t\treturn ctx, effectiveModel, rawJSON, nil
 \t\t}
-\t\tupdated, errSet := ojson.SetBytes(rawJSON, "model", effectiveModel)
-\t\tif errSet != nil {
+\t\tdoc := ojson.NewDoc(rawJSON)
+\t\tif errSet := doc.Set("model", effectiveModel); errSet != nil {
 \t\t\treturn ctx, "", nil, apiKeyPolicyExecutionError(apikeypolicy.ErrUnavailable)
 \t\t}
-\t\treturn ctx, effectiveModel, updated, nil
+\t\treturn ctx, effectiveModel, doc.Bytes(), nil
 \t}
 \tresolvedModel := modelName
 \thomeEnabled := h != nil && h.AuthManager != nil && h.AuthManager.HomeEnabled()
@@ -3214,11 +3216,11 @@ insert_before(
 \tif effectiveModel == modelName || len(rawJSON) == 0 {
 \t\treturn ctx, effectiveModel, rawJSON, nil
 \t}
-\tupdated, errSet := ojson.SetBytes(rawJSON, "model", effectiveModel)
-\tif errSet != nil {
+\tdoc := ojson.NewDoc(rawJSON)
+\tif errSet := doc.Set("model", effectiveModel); errSet != nil {
 \t\treturn ctx, "", nil, apiKeyPolicyExecutionError(apikeypolicy.ErrUnavailable)
 \t}
-\treturn ctx, effectiveModel, updated, nil
+\treturn ctx, effectiveModel, doc.Bytes(), nil
 }
 
 func applyAPIKeyRoutedModelPolicy(ctx context.Context, modelName string, rawJSON []byte, routeDecision *modelRouteDecision) (context.Context, string, []byte, *interfaces.ErrorMessage) {
@@ -3239,11 +3241,11 @@ func applyAPIKeyRoutedModelPolicy(ctx context.Context, modelName string, rawJSON
 \tif len(rawJSON) == 0 {
 \t\treturn ctx, modelName, rawJSON, nil
 \t}
-\tupdated, errSet := ojson.SetBytes(rawJSON, "model", effectiveModel)
-\tif errSet != nil {
+\tdoc := ojson.NewDoc(rawJSON)
+\tif errSet := doc.Set("model", effectiveModel); errSet != nil {
 \t\treturn ctx, "", nil, apiKeyPolicyExecutionError(apikeypolicy.ErrUnavailable)
 \t}
-\treturn ctx, modelName, updated, nil
+\treturn ctx, modelName, doc.Bytes(), nil
 }
 
 func applyAPIKeyProviderPolicy(ctx context.Context, providers []string) ([]string, *interfaces.ErrorMessage) {
@@ -3293,11 +3295,11 @@ func apiKeyPolicyExecutionError(err error) *interfaces.ErrorMessage {
 \t\tmessage = policyErr.Message
 \t\terrorType = "permission_error"
 \t}
-\tbody := `{"error":{"message":"","type":"","code":""}}`
-\tbody, _ = ojson.Set(body, "error.message", message)
-\tbody, _ = ojson.Set(body, "error.type", errorType)
-\tbody, _ = ojson.Set(body, "error.code", code)
-\treturn &interfaces.ErrorMessage{StatusCode: status, Error: errors.New(body)}
+\tbody := ojson.NewDocString(`{"error":{"message":"","type":"","code":""}}`)
+\t_ = body.Set("error.message", message)
+\t_ = body.Set("error.type", errorType)
+\t_ = body.Set("error.code", code)
+\treturn &interfaces.ErrorMessage{StatusCode: status, Error: errors.New(body.String())}
 }
 
 ''',
@@ -3476,6 +3478,8 @@ replace_once(
 ''',
     'ctx, errMsg = admitAPIKeyQuota(ctx)\n\tif errMsg != nil {\n\t\tlifecycle.completeError(ctx, errMsg)\n\t\treturn nil, nil, errMsg\n\t}\n\tresp, err := h.AuthManager.ExecuteCount',
 )
+# The grant's captured request retains the effective thinking suffix after API-key
+# mapping. Keep the original caller alias separately for lifecycle and usage.
 replace_once(
     handlers_execution_source,
     '''\texecCtx = enrichContextWithSessionHierarchy(execCtx, opts.Headers, req.Payload, opts.Metadata)
@@ -3485,6 +3489,9 @@ replace_once(
 \tvar reporter *helps.UsageReporter
 ''',
     '''\texecCtx = enrichContextWithSessionHierarchy(execCtx, opts.Headers, req.Payload, opts.Metadata)
+\tif grant != nil {
+\t\texecCtx = grant.prepare(execCtx, &req, grant.request.Model)
+\t}
 \texecCtx, interceptErr = admitAPIKeyQuota(execCtx)
 \tif interceptErr != nil {
 \t\tlifecycle.completeError(execCtx, interceptErr)
@@ -3503,6 +3510,9 @@ replace_once(
 \tresp, errCount := host.CountPluginExecutor(ctx, executorPluginID, req, opts)
 ''',
     '''\tctx = enrichContextWithSessionHierarchy(ctx, opts.Headers, req.Payload, opts.Metadata)
+\tif grant != nil {
+\t\tctx = grant.prepare(ctx, &req, grant.request.Model)
+\t}
 \tctx, interceptErr = admitAPIKeyQuota(ctx)
 \tif interceptErr != nil {
 \t\tlifecycle.completeError(ctx, interceptErr)
@@ -3535,7 +3545,7 @@ replace_once(
 ''',
     '''\texecCtx = enrichContextWithSessionHierarchy(execCtx, opts.Headers, req.Payload, opts.Metadata)
 \tif grant != nil {
-\t\texecCtx = grant.prepare(execCtx, &req, originalRequestedModel)
+\t\texecCtx = grant.prepare(execCtx, &req, grant.request.Model)
 \t}
 \texecCtx, interceptErr = admitAPIKeyQuota(execCtx)
 \tif interceptErr != nil {
@@ -3551,14 +3561,37 @@ replace_once(
 )
 replace_once(
     handlers_stream_source,
-    '''\t\tif !preparedRoute {
+    '''\toriginalRequestedModel := modelName
+\t// Speech-only models are reachable solely through the speech entry protocol.
+\texecOptions.AllowSpeechModel = isModelExecutionSpeechProtocol(entryProtocol)
+\tvar routeDecision modelRouteDecision
+\tif !h.isHomeLocalExecutorModel(modelName) {
+\t\tvar preparedRoute bool
+\t\trouteDecision, preparedRoute = preparedModelRouteFromContext(ctx, execOptions.SkipRouterPluginID)
+\t\tif !preparedRoute {
 \t\t\trouteDecision = h.applyModelRouter(ctx, entryProtocol, modelName, rawJSON, true, execOptions)
 \t\t}
+\t}
 ''',
-    '''\t\tif !preparedRoute {
+    '''\toriginalRequestedModel := modelName
+\t// Speech-only models are reachable solely through the speech entry protocol.
+\texecOptions.AllowSpeechModel = isModelExecutionSpeechProtocol(entryProtocol)
+\tvar policyErr *interfaces.ErrorMessage
+\tctx, modelName, rawJSON, policyErr = applyAPIKeyModelPolicy(h, ctx, modelName, rawJSON)
+\tif policyErr != nil {
+\t\terrChan := make(chan *interfaces.ErrorMessage, 1)
+\t\terrChan <- policyErr
+\t\tclose(errChan)
+\t\treturn nil, nil, errChan
+\t}
+\tvar routeDecision modelRouteDecision
+\tif !h.isHomeLocalExecutorModel(modelName) {
+\t\tvar preparedRoute bool
+\t\trouteDecision, preparedRoute = preparedModelRouteFromContext(ctx, execOptions.SkipRouterPluginID)
+\t\tif !preparedRoute {
 \t\t\trouteDecision = h.applyModelRouter(ctx, entryProtocol, modelName, rawJSON, true, execOptions)
 \t\t}
-\tvar policyErr *interfaces.ErrorMessage
+\t}
 \tctx, modelName, rawJSON, policyErr = applyAPIKeyRoutedModelPolicy(ctx, modelName, rawJSON, &routeDecision)
 \tif policyErr != nil {
 \t\terrChan := make(chan *interfaces.ErrorMessage, 1)
@@ -3567,7 +3600,7 @@ replace_once(
 \t\treturn nil, nil, errChan
 \t}
 ''',
-    'applyAPIKeyRoutedModelPolicy(ctx, modelName, rawJSON, &routeDecision)',
+    'ctx, modelName, rawJSON, policyErr = applyAPIKeyModelPolicy(h, ctx, modelName, rawJSON)',
 )
 replace_once(
     handlers_stream_source,
@@ -3621,24 +3654,6 @@ replace_once(
 \tstreamResult, err := h.AuthManager.ExecuteStream(ctx, providers, req, opts)
 ''',
     'ctx, errMsg = admitAPIKeyQuota(ctx)\n\tif errMsg != nil {\n\t\tlifecycle.completeError(ctx, errMsg)',
-)
-replace_once(
-    handlers_stream_source,
-    '''\texecCtx = enrichContextWithSessionHierarchy(execCtx, opts.Headers, req.Payload, opts.Metadata)
-\tvar reporter *helps.UsageReporter
-''',
-    '''\texecCtx = enrichContextWithSessionHierarchy(execCtx, opts.Headers, req.Payload, opts.Metadata)
-\texecCtx, interceptErr = admitAPIKeyQuota(execCtx)
-\tif interceptErr != nil {
-\t\tlifecycle.completeError(execCtx, interceptErr)
-\t\terrChan := make(chan *interfaces.ErrorMessage, 1)
-\t\terrChan <- interceptErr
-\t\tclose(errChan)
-\t\treturn nil, nil, errChan
-\t}
-\tvar reporter *helps.UsageReporter
-''',
-    'execCtx, interceptErr = admitAPIKeyQuota(execCtx)\n\tif interceptErr != nil {\n\t\tlifecycle.completeError(execCtx, interceptErr)',
 )
 
 handlers_context_source = ROOT / 'sdk/api/handlers/handlers_context.go'
@@ -3858,7 +3873,7 @@ replace_once(
 )
 
 gemini_handlers_source = ROOT / 'sdk/api/handlers/gemini/gemini_handlers.go'
-add_go_import(gemini_handlers_source, '"context"\n', '"encoding/json"\n')
+add_go_import(gemini_handlers_source, '"context"\n', '"github.com/MoeForge/moego/json"\n')
 insert_before(
     gemini_handlers_source,
     'func (h *GeminiAPIHandler) GeminiModels(c *gin.Context) {\n',
@@ -6722,6 +6737,7 @@ queue_go_source('internal/api/handlers/management/xai_quota_id_token_http_test.g
 queue_go_source('sdk/cliproxy/auth/inspection_refresh_test.go')
 queue_go_source('internal/runtime/executor/inspection_refresh_compat_test.go')
 queue_go_source('sdk/cliproxy/auth/pinned_execution.go')
+queue_go_source('sdk/cliproxy/auth/pinned_execution_test.go')
 
 auth_types = ROOT / 'sdk/cliproxy/auth/types.go'
 replace_once(
@@ -6958,79 +6974,46 @@ replace_once(
 )
 
 auth_conductor = ROOT / 'sdk/cliproxy/auth/conductor_cooldown.go'
+# v8.1.8 split MarkResult from markResult, whose bool reports inference
+# verification. Preserve both native functions and their return contract; Pro
+# uses a separate commit receipt for pinned diagnostics, including failures.
+native_mark_result_layout = '''func (m *Manager) MarkResult(ctx context.Context, result Result) {
+\t_ = m.markResult(ctx, result)
+}
+
+// markResult records an execution result, notifies hooks, and reports whether
+// this result marked the credential as InferenceVerified.
+func (m *Manager) markResult(ctx context.Context, result Result) bool {
+'''
+legacy_mark_result_layout = '''// MarkResult records an execution result and notifies hooks.
+func (m *Manager) MarkResult(ctx context.Context, result Result) {
+\tif result.AuthID == "" {
+'''
+auth_conductor_text = read(auth_conductor)
+if auth_conductor_text.count(native_mark_result_layout) == 1:
+    mark_result_reject = 'return false'
+elif (auth_conductor_text.count(legacy_mark_result_layout) == 1
+      and 'func (m *Manager) markResult(' not in auth_conductor_text):
+    mark_result_reject = 'return'
+else:
+    raise SystemExit(f'unsupported MarkResult layout in {auth_conductor}')
 replace_once(
     auth_conductor,
-    '''func (m *Manager) MarkResult(ctx context.Context, result Result) {
-	if result.AuthID == "" {
-		return
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if antigravityTargetRejected(result) {
-		return
-	}
-	routedModel := antigravityResultModel(ctx, result)
-	if routedModel != "" {
-		result.Model = routedModel
-	}
-	if m != nil {
-		if policy := m.ResultPolicy(); policy != nil {
-			result = policy.ApplyResultPolicy(ctx, result)
-			if result.AuthID == "" {
-				return
-			}
-		}
-	}
-	modelKey := canonicalModelKey(result.Model)
-''',
-    '''func (m *Manager) markResult(ctx context.Context, result Result) bool {
-	if result.AuthID == "" {
-		return false
-	}
-	if antigravityTargetRejected(result) {
-		return false
-	}
-	routedModel := antigravityResultModel(ctx, result)
-	if routedModel != "" {
-		result.Model = routedModel
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	// A result policy may alter outcome classification, but cannot discard or
-	// replace a diagnostic's original identity/restriction binding.
-	pinnedIdentity, hasPin := result.Options.Metadata[pinnedResultIdentityKey]
-	pinnedSnapshot := result.Options.Metadata[pinnedResultIdentityKey+".snapshot"]
-	if m != nil {
-		if policy := m.ResultPolicy(); policy != nil {
-			result = policy.ApplyResultPolicy(ctx, result)
-			if result.AuthID == "" {
-				return false
-			}
-		}
-	}
-	if hasPin {
-		identity, validIdentity := pinnedIdentity.(string)
-		snapshot, validSnapshot := pinnedSnapshot.(string)
-		currentIdentity, _ := result.Options.Metadata[pinnedResultIdentityKey].(string)
-		currentSnapshot, _ := result.Options.Metadata[pinnedResultIdentityKey+".snapshot"].(string)
-		if !validIdentity || !validSnapshot || identity == "" || snapshot == "" || identity != currentIdentity || snapshot != currentSnapshot {
-			return false
-		}
-	}
-	modelKey := canonicalModelKey(result.Model)
-''',
-    'func (m *Manager) markResult(ctx context.Context, result Result) bool',
+    '\tif m != nil {\n\t\tif policy := m.ResultPolicy(); policy != nil {\n',
+    '\tpinnedBinding := capturePinnedResultBinding(result)\n'
+    '\tpinnedCommit, ctx := takePinnedResultCommit(ctx)\n'
+    '\tif m != nil {\n\t\tif policy := m.ResultPolicy(); policy != nil {\n',
+    'pinnedBinding := capturePinnedResultBinding(result)',
 )
 replace_once(
     auth_conductor,
-    '\tm.updateSessionAffinity(result)\n}\n\nfunc (m *Manager) updateSessionAffinity',
-    '\tm.updateSessionAffinity(result)\n\treturn authSnapshot != nil\n}\n\nfunc (m *Manager) updateSessionAffinity',
-    'return authSnapshot != nil',
+    '\tmodelKey := canonicalModelKey(result.Model)\n',
+    '\tif !pinnedBinding.matches(result) {\n\t\t' + mark_result_reject + '\n\t}\n'
+    '\tmodelKey := canonicalModelKey(result.Model)\n',
+    'if !pinnedBinding.matches(result)',
 )
-# Keep upstream stale-result bookkeeping intact; only add the pinned identity
-# fence before mutation and adapt the stale branch to markResult's bool result.
+# Keep upstream stale-result bookkeeping intact. The pin is checked while the
+# credential mutation gate and m.mu protect the original identity/restrictions.
 replace_once(
     auth_conductor,
     '''\trejectsToken := !result.Success && (result.Error == nil || result.Error.Code != ErrorCodeForceCooldown) && !shouldSkipCredentialCooldown(result.Error) && (statusCodeFromResult(result.Error) == http.StatusUnauthorized || isUnauthorizedError(result.Error))
@@ -7046,21 +7029,16 @@ replace_once(
 \tm.mu.Lock()
 \tif !pinnedResultIdentityMatches(result, m.auths[result.AuthID]) {
 \t\tm.mu.Unlock()
-\t\treturn false
+\t\t''' + mark_result_reject + '''
 \t}
 ''',
     'pinnedResultIdentityMatches(result, m.auths[result.AuthID])',
 )
 replace_once(
     auth_conductor,
-    '''\t\t\tm.publishErrorEvent(result, nil)
-\t\t\treturn
-\t\t}
-\t\tif modelKey == ""''',
-    '''\t\t\tm.publishErrorEvent(result, nil)
-\t\t\treturn false
-\t\t}
-\t\tif modelKey == ""''',
+    '\t\tauthSnapshot = auth.Clone()\n\t\tif trackCooldownState {\n',
+    '\t\tauthSnapshot = auth.Clone()\n\t\tmarkPinnedResultCommitted(pinnedCommit, result)\n\t\tif trackCooldownState {\n',
+    'markPinnedResultCommitted(pinnedCommit, result)',
 )
 if '\t\twasTerminalUnauthorized := hasUnauthorizedAuthFailure(auth)\n' in read(auth_conductor):
     replace_once(
@@ -7602,7 +7580,8 @@ replace_once(
 
 # Account policy fields are execution-only overlays. Every Manager-driven
 # full scheduler refresh uses RefreshSchedulerEntry, except locked native alias
-# reconciliation, whose two snapshots explicitly resolve the same policy.
+# reconciliation and refresh transitions, which explicitly resolve the same
+# policy. Keep the five locked refresh sites in the exact count as well.
 # Result updates retain upstream model scope and stale-generation handling,
 # applying the cached account policy to an execution-only snapshot.
 auth_package = ROOT / 'sdk/cliproxy/auth'
@@ -7615,10 +7594,10 @@ direct_scheduler_upserts = {
     path.relative_to(ROOT).as_posix(): read(path).count('m.scheduler.upsertAuth(')
     for path in auth_go_paths
     if read(path).count('m.scheduler.upsertAuth(') > 0
-    and not (path.name == 'conductor_refresh.go' and 'm.notifyAuthChangeLocked(id)' in read(path))
 }
 expected_direct_scheduler_upserts = {
     'sdk/cliproxy/auth/conductor_selection.go': 3 if native_alias_reconciliation else 1,
+    'sdk/cliproxy/auth/conductor_refresh.go': 5,
 }
 if direct_scheduler_upserts != expected_direct_scheduler_upserts:
     raise SystemExit(
@@ -7696,14 +7675,29 @@ replace_once(
 	}
 	if existing.RegistrationEpoch > m.authEpochs[auth.ID] {''',
 )
-replace_once(
-    ROOT / 'sdk/cliproxy/service_auth.go',
-    '\t\tupdated, err = s.coreManager.Update(ctx, auth)\n',
-    '''\t\tupdated, err = s.coreManager.UpdateFromSnapshot(ctx, existing, auth)
+# v8.1.8 moved updates into a helper with its own native nil/stale-snapshot
+# handling. Keep that control flow and apply the persisted-input CAS at its
+# Update call; the older inline layout retains its original early nil return.
+service_auth = ROOT / 'sdk/cliproxy/service_auth.go'
+service_auth_text = read(service_auth)
+if service_auth_text.count('func (s *Service) updateCoreAuthForModelRegistration(ctx context.Context, existing, auth *coreauth.Auth) *coreauth.Auth {\n') == 1:
+    watcher_update_indent = '\t'
+    replace_once(
+        service_auth,
+        '\tupdated, errUpdate := s.coreManager.Update(ctx, auth)\n',
+        '\tupdated, errUpdate := s.coreManager.UpdateFromSnapshot(ctx, existing, auth)\n',
+    )
+elif service_auth_text.count('\t\tupdated, err = s.coreManager.Update(ctx, auth)\n') == 1:
+    watcher_update_indent = '\t\t'
+    replace_once(
+        service_auth,
+        '\t\tupdated, err = s.coreManager.Update(ctx, auth)\n',
+        '''\t\tupdated, err = s.coreManager.UpdateFromSnapshot(ctx, existing, auth)
 \t\tif err == nil && updated == nil { return nil }
 ''',
-    'updated, err = s.coreManager.UpdateFromSnapshot(ctx, existing, auth)',
-)
+    )
+else:
+    raise SystemExit(f'unsupported watcher auth update layout in {service_auth}')
 
 
 insert_before(
@@ -7723,10 +7717,10 @@ func snapshotAuthInputsEqual(a, b *Auth) bool {
 )
 add_go_import(ROOT / 'sdk/cliproxy/auth/conductor_lifecycle.go', '\t"math"\n', '\t"reflect"\n')
 
+watcher_created_at = watcher_update_indent + 'auth.CreatedAt = existing.CreatedAt\n'
 replace_once(
-    ROOT / 'sdk/cliproxy/service_auth.go',
-    '''		auth.CreatedAt = existing.CreatedAt
-''',
+    service_auth,
+    watcher_created_at,
     '''  // A queued, unversioned file observation may predate a successful PATCH.
   // Capture existing before reading disk: a write during synthesis then loses
   // the snapshot CAS below instead of replaying an old credential.
@@ -7744,8 +7738,7 @@ replace_once(
     }
    }
   }
-		auth.CreatedAt = existing.CreatedAt
-''',
+''' + watcher_created_at,
     'Capture existing before reading disk:',
 )
 
@@ -8096,6 +8089,7 @@ format_go_writes([
     'sdk/api/handlers/handlers.go',
     'sdk/api/handlers/api_key_policy_test.go',
 	'sdk/api/handlers/api_key_policy_context_test.go',
+	'sdk/api/handlers/api_key_policy_home_test.go',
     'sdk/api/handlers/handlers_context.go',
     'sdk/api/handlers/handlers_execution.go',
     'sdk/api/handlers/handlers_interceptors.go',
@@ -8112,6 +8106,7 @@ format_go_writes([
 	'sdk/cliproxy/auth/auth_account_policy_test.go',
 	'sdk/cliproxy/auth/scheduler_runtime_state.go',
     'sdk/cliproxy/auth/pinned_execution.go',
+    'sdk/cliproxy/auth/pinned_execution_test.go',
     'sdk/cliproxy/auth/conductor.go',
     'sdk/cliproxy/auth/conductor_execution.go',
     'sdk/cliproxy/auth/conductor_speed_test.go',

@@ -157,3 +157,67 @@ Baseline Core SHA: `dbb706215a3afd2f0ea3c96482d4233856466caa`; models SHA: `85c3
 Claude terminal handling retains native plain-context cancellation and full SSE event observations. A completed event observed while output is canceled publishes successful usage; incomplete streams publish failure. The native rejected-refresh-grant expiry transition refreshes the policy-aware scheduler after releasing the manager lock. Production scheduler-upsert guards exclude test fixtures, while continuing to require the centralized production entry point.
 
 These adapters remain in the request/usage and account-policy groups until upstream exposes equivalent Pro speed accounting, terminal settlement and policy-aware scheduler boundaries. Validation replays exact inputs, checks atomic failure/reapplication and the unchanged native-file surface, runs affected packages with race detection, builds CGO/non-CGO binaries, and exercises HTTP usage/cancellation flows.
+
+### Core v8.1.8 compatibility
+
+Review input: Core v8.1.8 `dbe641f286a489ecb39e3c041c554371e6add864`.
+The request/usage, account-policy, and validation adapters below address concrete
+upstream layout and behavior changes. Unknown layouts continue to fail before
+the generator flushes writes; no file-wide missing-anchor exceptions are added.
+
+ACP aliases remain intact through API key policy checks, Home authorization,
+and request interceptors. Execute, count, and stream retain the native Home
+grant preparation. The grant uses the policy-effective model so exact mappings
+can add, replace, or remove a thinking suffix while usage attribution keeps the
+client's original model. The native plugin adapter owns final normalization of
+both Payload and OriginalRequest, including Gemini's nested request.model;
+user payload rules remain its final semantic mutation. The remaining Pro hooks
+exit when upstream supplies equivalent profile enforcement and quota admission
+at these execution boundaries.
+
+Native MarkResult/markResult and its inference-verification return value remain
+unchanged. Pinned diagnostics use a separate per-invocation commit receipt,
+acknowledged under the credential mutation gate and manager lock. Bindings are
+captured before result policy callbacks, and the receipt is hidden from callback
+contexts so a nested result cannot acknowledge a rejected outer result. The
+original credential and restriction fingerprints, including ModelStates, remain
+required. The watcher adapter follows the new update helper while retaining
+persisted-input snapshot checks; locked native scheduler updates resolve the
+account policy and stay in the exact upsert audit. These adapters exit only when
+native APIs expose equivalent pinned acceptance and persisted-observation fences.
+
+Codex frame handling uses the native effective error status after billing
+classification. The existing Pro exception remains limited to an explicit
+top-level frame Retry-After; quota body resets still win, and nested hints retain
+native connection-limit immediate retry. Gemini error envelopes reuse the native
+moego/json import. The retry adapter exits when native behavior covers the same
+frame-versus-nested precedence without overriding body resets.
+
+The native Antigravity credits implementation stays byte-for-byte upstream and
+leaves the modified-file manifest, reducing the exact generator surface to 101
+files. Native validation requires all eight selected tests and fourteen named
+subtests, including local and Home atomic clearing, cache resurrection, failed
+or unsupported CAS, concurrent refresh, and HTTP execute/stream top-up recovery.
+The legacy observation overlay remains available only for its recognized layout.
+Missing, skipped, or failed required outcomes are fatal. The obsolete refresh
+fixture is bypassed only after verifying the native scoped key at all three
+barriers. See the credits recovery scenario document for commands and receipts.
+
+The WebRTC loopback test fixture checks the native mediaRelayFactory interface's
+concrete Pion implementation before configuring its two relay APIs. Both peer
+APIs, SDP loopback checks, and real audio/text/binary assertions remain enabled;
+the same fixture is applied to candidate and clean baseline. It can be removed
+when the upstream test isolates all four peers from host network interfaces.
+
+Baseline comparison rejects candidate build/setup failures even when the same
+package has known upstream runtime failures. A baseline that cannot build is
+unreliable and cannot authorize a passing comparison. Modern build events and
+FailedBuild diagnostics retain their exact import IDs; legacy package summaries
+require the matching package failure and do not treat arbitrary test logs as
+compiler failures.
+
+Validation entry points remain `scripts/validation/repo.sh` and
+`VALIDATION_RACE=1 VALIDATION_STATICCHECK=1 VALIDATION_INSPECTION_E2E=1
+bash scripts/validation/core.sh <clean-upstream>`. The generated diagnostics and
+CI validation-state identify the tested Pro and upstream inputs; this review
+header does not advance the historical convergence table's validated fields.

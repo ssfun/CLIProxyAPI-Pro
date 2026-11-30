@@ -4,11 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"reflect"
+	"sync/atomic"
 	"time"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
 	cliproxysession "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/session"
@@ -43,9 +44,55 @@ func BindPinnedResult(observed *Auth, result Result) Result {
 	return result
 }
 
-// MarkResult retains the upstream API for ordinary request accounting.
-func (m *Manager) MarkResult(ctx context.Context, result Result) {
-	m.markResult(ctx, result)
+type pinnedResultBinding struct {
+	present  bool
+	authID   string
+	identity string
+	snapshot string
+}
+
+// Capture before invoking a result policy: the policy may mutate the original
+// metadata map in place, and must not remove or replace a diagnostic's binding.
+func capturePinnedResultBinding(result Result) pinnedResultBinding {
+	_, present := result.Options.Metadata[pinnedResultIdentityKey]
+	identity, _ := result.Options.Metadata[pinnedResultIdentityKey].(string)
+	snapshot, _ := result.Options.Metadata[pinnedResultIdentityKey+".snapshot"].(string)
+	return pinnedResultBinding{present: present, authID: result.AuthID, identity: identity, snapshot: snapshot}
+}
+
+func (binding pinnedResultBinding) matches(result Result) bool {
+	if !binding.present {
+		return true
+	}
+	current := capturePinnedResultBinding(result)
+	return binding.identity != "" && binding.snapshot != "" && current == binding
+}
+
+type pinnedResultCommitKey struct{}
+
+type pinnedResultCommit struct {
+	binding   pinnedResultBinding
+	committed atomic.Bool
+}
+
+// Consume the receipt at the outer result invocation. Policies and hooks may
+// record nested results using their context, but those results cannot satisfy
+// this invocation's receipt, even if they reuse its identity and restrictions.
+func takePinnedResultCommit(ctx context.Context) (*pinnedResultCommit, context.Context) {
+	commit, _ := ctx.Value(pinnedResultCommitKey{}).(*pinnedResultCommit)
+	if commit == nil {
+		return nil, ctx
+	}
+	return commit, context.WithValue(ctx, pinnedResultCommitKey{}, (*pinnedResultCommit)(nil))
+}
+
+// markPinnedResultCommitted runs only after native result processing accepted
+// the bound credential under its mutation gate and manager lock. Native
+// markResult's bool remains reserved for inference verification.
+func markPinnedResultCommitted(commit *pinnedResultCommit, result Result) {
+	if commit != nil && commit.binding.matches(result) {
+		commit.committed.Store(true)
+	}
 }
 
 // MarkPinnedResult reports whether the bound result was accepted atomically.
@@ -54,10 +101,16 @@ func (m *Manager) MarkPinnedResult(ctx context.Context, result Result) bool {
 	if m == nil {
 		return false
 	}
-	if _, bound := result.Options.Metadata[pinnedResultIdentityKey]; !bound {
+	binding := capturePinnedResultBinding(result)
+	if !binding.present || !binding.matches(result) {
 		return false
 	}
-	return m.markResult(ctx, result)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	commit := &pinnedResultCommit{binding: binding}
+	m.MarkResult(context.WithValue(ctx, pinnedResultCommitKey{}, commit), result)
+	return commit.committed.Load()
 }
 
 func pinnedResultOptions(opts cliproxyexecutor.Options, auth *Auth) cliproxyexecutor.Options {

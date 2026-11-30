@@ -82,6 +82,7 @@ class ValidateWorkflowTests(unittest.TestCase):
         self.assertEqual(script.count('apply_validation_fixture_adjustments "${baseline_root}"'), 1)
         media_fixture = (ROOT / "scripts/validation/fixtures/codex_live_media_loopback.patch").read_text()
         self.assertIn("newTestLoopbackWebRTCAPI", media_fixture)
+        self.assertIn("relay.(*pionMediaRelay)", media_fixture)
         self.assertIn("offerCandidatesAreLoopback(t, sdp)", media_fixture)
         # Setup is isolated; the real audio/data transfer assertions are not removed.
         removed = [line for line in media_fixture.splitlines() if line.startswith("-") and not line.startswith("---")]
