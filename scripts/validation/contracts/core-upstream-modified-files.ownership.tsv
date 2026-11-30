@@ -1,3 +1,4 @@
+# Reviewed against Core v8.1.8 / dbe641f286a489ecb39e3c041c554371e6add864.
 cmd/server/main.go	must-remain-host-patch	plugin-bootstrap	retain-configured-plugin-install-before-host-start
 config.example.yaml	must-remain-host-patch	host-configuration	retain-pro-panel-and-plugin-configuration-contract
 go.mod	must-remain-host-patch	pro-runtime-dependencies	retain-current-pro-runtime-dependencies
@@ -36,7 +37,6 @@ internal/redisqueue/plugin.go	must-remain-host-patch	observability	retain-usage-
 internal/redisqueue/queue.go	must-remain-host-patch	observability	independent-bounded-persistence-sink-and-drop-metrics
 internal/runtime/executor/aistudio_executor.go	generic-host-hook	model-audit	retain-final-url-model-at-websocket-relay-boundary
 internal/runtime/executor/antigravity_executor.go	must-remain-host-patch	final-outbound-transport	retain-runtime-proxy-generation-in-antigravity-cache
-internal/runtime/executor/antigravity_executor_credits.go	upstream-generic-fix	credits-recovery-publication	remove-after-upstream-atomic-hint-invalidation
 internal/runtime/executor/claude_executor_auth.go	upstream-generic-fix	claude-auth-concurrency	upstream-lock-setup-token-metadata-reads
 internal/runtime/executor/claude_executor_execute.go	upstream-generic-fix	usage-accounting	upstream-preserve-claude-failed-usage
 internal/runtime/executor/claude_executor_stream.go	upstream-generic-fix	usage-accounting	upstream-preserve-claude-stream-failed-usage

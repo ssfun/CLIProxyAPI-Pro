@@ -110,6 +110,47 @@ func TestCodexRetryAfterWebsocketBodyResetTakesPrecedence(t *testing.T) {
 	}
 }
 
+func TestCodexRetryAfterWebsocketConnectionLimitHintPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		payload string
+		want    time.Duration
+	}{
+		{
+			name:    "nested hint retains immediate retry",
+			payload: `{"type":"error","status":429,"error":{"code":"websocket_connection_limit_reached","headers":{"retry-after":"30"}}}`,
+		},
+		{
+			name:    "frame hint wins over nested hint",
+			payload: `{"type":"error","status":429,"headers":{"Retry-After":"37"},"error":{"code":"websocket_connection_limit_reached","headers":{"retry-after":"30"}}}`,
+			want:    37 * time.Second,
+		},
+		{
+			name:    "blank frame hint shadows nested hint",
+			payload: `{"type":"error","status":429,"headers":{"Retry-After":""},"error":{"code":"websocket_connection_limit_reached","headers":{"retry-after":"30"}}}`,
+		},
+		{
+			name:    "inferred status retains explicit frame hint",
+			payload: `{"type":"error","headers":{"Retry-After":"37"},"error":{"code":"websocket_connection_limit_reached"}}`,
+			want:    37 * time.Second,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err, ok := parseCodexWebsocketError([]byte(tc.payload))
+			if !ok {
+				t.Fatal("parseCodexWebsocketError() did not recognize error frame")
+			}
+			var retryAfterProvider interface{ RetryAfter() *time.Duration }
+			if !errors.As(err, &retryAfterProvider) || retryAfterProvider.RetryAfter() == nil {
+				t.Fatalf("websocket error %T does not expose a retry delay", err)
+			}
+			if got := *retryAfterProvider.RetryAfter(); got != tc.want {
+				t.Fatalf("RetryAfter() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCodexRetryAfterParsesHTTPDate(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	raw := now.Add(45 * time.Second).UTC().Format(http.TimeFormat)

@@ -154,8 +154,7 @@ apply_candidate_customization() {
   python3 "${repo_root}/scripts/validation/check_patch_surface.py" \
     "${upstream_root}" \
     "${repo_root}/scripts/validation/contracts/core-upstream-modified-files.txt" \
-    --ignore internal/registry/models/models.json \
-    --allow-unmodified internal/runtime/executor/antigravity_executor_credits.go || return
+    --ignore internal/registry/models/models.json || return
   go -C "${upstream_root}" mod tidy || return
   git -C "${upstream_root}" diff --check || return
 }
@@ -263,11 +262,30 @@ apply_validation_fixture_adjustments() {
     if git -C "${source_root}" apply --reverse --check "${fixture_patch}" >/dev/null 2>&1; then
       continue
     fi
+    if [[ "${fixture_name}" == "antigravity_credits_refresh_scope" ]] && \
+      python3 - "${source_root}/internal/runtime/executor/antigravity_executor_credits_test.go" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+marker = 'func TestAntigravityManagerExecuteAndStream_ToppedUpCreditsRecoverDuringQuotaCooldown(t *testing.T) {\n'
+if source.count(marker) != 1:
+    raise SystemExit(1)
+body = source.split(marker, 1)[1].split('\nfunc ', 1)[0]
+# v8.1.8 uses the native identity-aware refresh key at all three barriers.
+# A missing legacy anchor alone is not evidence that the fixture is obsolete.
+native_scoped = (
+    body.count('refreshKey := antigravityCreditsRefreshKey(registered)') == 1
+    and body.count('antigravityCreditsHintRefreshByID.Load(refreshKey)') == 3
+    and 'antigravityCreditsHintRefreshByID.Load(authID)' not in body
+)
+raise SystemExit(0 if native_scoped else 1)
+PY
+    then
+      echo "Using native scoped credits-refresh fixture"
+      continue
+    fi
     if ! git -C "${source_root}" apply --check "${fixture_patch}"; then
-      if [[ "${fixture_name}" == "antigravity_credits_refresh_scope" ]]; then
-        echo "Skipping optional validation fixture ${fixture_name}: upstream anchor is absent" >&2
-        continue
-      fi
       echo "Validation fixture ${fixture_name} no longer matches the selected upstream" >&2
       return 1
     fi
