@@ -28,10 +28,15 @@ export const authFileConnectionApi = {
     const authIndexQuery = normalizedAuthIndex
       ? `&auth_index=${encodeURIComponent(normalizedAuthIndex)}`
       : '';
-    const data = await apiClient.get<Record<string, unknown>>(
-      `/credentials/models?name=${encodeURIComponent(name)}${authIndexQuery}&purpose=connection-test`
-    );
-    const models = data.models ?? data['models'];
-    return Array.isArray(models) ? (models as AuthFileModel[]) : [];
+    const revision = proApiClient.getConnectionRevision();
+    try {
+      const data = await apiClient.get<Record<string, unknown>>(
+        `/credentials/models?name=${encodeURIComponent(name)}${authIndexQuery}&purpose=connection-test`
+      );
+      const models = data.models ?? data['models'];
+      return Array.isArray(models) ? (models as AuthFileModel[]) : [];
+    } finally {
+      proApiClient.assertConnectionRevision(revision);
+    }
   },
 };

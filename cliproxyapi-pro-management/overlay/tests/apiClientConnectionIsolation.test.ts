@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { apiClient } from '../src/services/api/client';
+import { proApiClient } from '../src/pro/shared/proManagementTransport';
 
-type CapturedConfig = { headers: Record<string, unknown>; signal?: AbortSignal };
+type CapturedConfig = { headers: Record<string, unknown>; signal?: AbortSignal; managementApiNamespace?: 'pro'; managementConnectionRevision?: number };
 type CapturedResponse = { config: CapturedConfig; headers: Record<string, string>; data: unknown };
 type InterceptorAccess = {
   request: { handlers: Array<{ fulfilled: (config: CapturedConfig) => CapturedConfig }> };
@@ -24,7 +25,7 @@ afterEach(() => {
   apiClient.setConfig({ apiBase: '', managementKey: '' });
 });
 
-describe('API client connection isolation', () => {
+describe('Pro API client connection isolation', () => {
   test('preserves native revision semantics for unchanged and ABA connections', () => {
     apiClient.setConfig({ apiBase: 'https://a.example.com', managementKey: 'key' });
     const revision = apiClient.getConnectionRevision();
@@ -44,7 +45,7 @@ describe('API client connection isolation', () => {
     })) as AxiosAdapter;
     apiClient.setConfig({ apiBase: 'https://same.example.com', managementKey: 'old' });
     const revision = apiClient.getConnectionRevision();
-    const pending = apiClient.get('/usage');
+    const pending = proApiClient.get('/usage');
     while (!complete) await Promise.resolve();
     apiClient.setConfig({ apiBase: 'https://same.example.com', managementKey: 'new' });
     expect(apiClient.getConnectionRevision()).toBe(revision + 1);
@@ -56,7 +57,9 @@ describe('API client connection isolation', () => {
   test('response guards fence stale success and 401 even without adapter cancellation', async () => {
     const handlers = (internalClient.instance as unknown as { interceptors: InterceptorAccess }).interceptors;
     apiClient.setConfig({ apiBase: 'https://a.example.com', managementKey: 'key' });
-    const config = handlers.request.handlers[0].fulfilled({ headers: {} });
+    const config = handlers.request.handlers[0].fulfilled({
+      headers: {}, managementApiNamespace: 'pro', managementConnectionRevision: apiClient.getConnectionRevision(),
+    });
     apiClient.setConfig({ apiBase: 'https://b.example.com', managementKey: 'key' });
     apiClient.setConfig({ apiBase: 'https://a.example.com', managementKey: 'key' });
     expect(() => handlers.response.handlers[0].fulfilled({
@@ -85,7 +88,7 @@ describe('API client connection isolation', () => {
       })) as AxiosAdapter;
 
     apiClient.setConfig({ apiBase: 'https://old.example.com', managementKey: 'old-key' });
-    const pending = apiClient.get('/usage');
+    const pending = proApiClient.get('/usage');
     while (!listenerReady) await Promise.resolve();
 
     apiClient.setConfig({ apiBase: 'https://new.example.com', managementKey: 'new-key' });
@@ -113,7 +116,7 @@ describe('API client connection isolation', () => {
 
     apiClient.setConfig({ apiBase: 'https://same.example.com', managementKey: 'same-key' });
     const callerController = new AbortController();
-    const pending = apiClient.get('/usage', { signal: callerController.signal });
+    const pending = proApiClient.get('/usage', { signal: callerController.signal });
     while (!listenerReady) await Promise.resolve();
 
     callerController.abort();
@@ -133,7 +136,7 @@ describe('API client connection isolation', () => {
     }) as AxiosAdapter;
 
     apiClient.setConfig({ apiBase: 'https://old.example.com', managementKey: 'old-key' });
-    const pending = apiClient.get('/usage');
+    const pending = proApiClient.get('/usage');
     while (!resolveResponse) await Promise.resolve();
 
     apiClient.setConfig({ apiBase: 'https://new.example.com', managementKey: 'new-key' });
@@ -159,7 +162,7 @@ describe('API client connection isolation', () => {
     }) as AxiosAdapter;
 
     apiClient.setConfig({ apiBase: 'https://old.example.com', managementKey: 'old-key' });
-    const pending = apiClient.get('/usage');
+    const pending = proApiClient.get('/usage');
     while (!rejectResponse) await Promise.resolve();
 
     apiClient.setConfig({ apiBase: 'https://new.example.com', managementKey: 'new-key' });
@@ -209,9 +212,9 @@ describe('fallback request signal lifetime', () => {
         const config = {
           signal: caller.signal,
           ...(outcome === 'transform failure' ? { transformRequest: [() => { throw new Error('transform failed'); }] } : {}),
-          ...(outcome === 'stale pro' ? { managementApiNamespace: 'pro', managementConnectionRevision: -1 } : {}),
         };
-        const pending = apiClient.get('/usage', config);
+        const stale = { ...config, managementApiNamespace: 'pro', managementConnectionRevision: -1 };
+        const pending = outcome === 'stale pro' ? apiClient.get('/usage', stale) : proApiClient.get('/usage', config);
         if (outcome === 'success') await pending;
         else await expect(pending).rejects.toBeDefined();
         expect(counts.map((listeners) => listeners.size)).toEqual([0, 0]);

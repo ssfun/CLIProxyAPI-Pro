@@ -433,6 +433,7 @@ const waitForStatus = async (
 };
 
 const loadBypassCredentials = async (): Promise<ProxyPoolBypassCredential[]> => {
+  const revision = apiClient.getConnectionRevision();
   const result: ProxyPoolBypassCredential[] = [];
   try {
     const response = await authFilesApi.list();
@@ -448,6 +449,7 @@ const loadBypassCredentials = async (): Promise<ProxyPoolBypassCredential[]> => 
   } catch {
     // The proxy-pool page remains usable when auth-file inventory is unavailable.
   }
+  apiClient.assertConnectionRevision(revision);
   try {
     const rawConfig = await apiClient.get('/config');
     const walk = (value: unknown, path: string[]) => {
@@ -475,6 +477,7 @@ const loadBypassCredentials = async (): Promise<ProxyPoolBypassCredential[]> => 
   } catch {
     // Config inventory is an advisory warning and must not block pool control.
   }
+  apiClient.assertConnectionRevision(revision);
   const seen = new Set<string>();
   return result.filter((item) => {
     const key = `${item.name}\u0000${item.proxyUrl}`;

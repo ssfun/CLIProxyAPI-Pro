@@ -1069,6 +1069,12 @@ def patch_api_client_connection_isolation(target: Path) -> None:
         "private connectionAbortController =",
     )
     text = read(client)
+    native_owns_responses = 'this.requestRevisions.set(config, this.connectionRevision);' in text
+    revision_field = 'managementConnectionRevision' if native_owns_responses else '__connectionRevision'
+    native_dispatch = (
+        '    if (revision === undefined) return this.instance.request<T>(config);\n'
+        if native_owns_responses else ''
+    )
     if 'this.connectionAbortController.abort();' not in text:
         old = "      this.connectionRevision += 1;\n"
         new = (
@@ -1121,17 +1127,23 @@ def patch_api_client_connection_isolation(target: Path) -> None:
         "    }\n"
         "    return { signal: controller.signal, cleanup };\n"
         "  }\n\n"
-        "  private async request<T = unknown>(config: AxiosRequestConfig): Promise<AxiosResponse<T>> {\n"
+        "  private async request<T = unknown>(config: AxiosRequestConfig & { managementConnectionRevision?: number }): Promise<AxiosResponse<T>> {\n"
+        f"    const revision = config.managementConnectionRevision;\n{native_dispatch}"
         "    const { signal, cleanup } = this.combineRequestSignal(config.signal);\n"
         "    try {\n"
+        "      if (revision !== undefined) {\n"
+        "        // Let a synchronous connection change cancel a queued Pro request before dispatch.\n"
+        "        await Promise.resolve();\n"
+        "        if (revision !== this.connectionRevision) throw this.staleConnectionError();\n"
+        "      }\n"
         "      return await this.instance.request<T>({ ...config, signal });\n"
         "    } finally {\n"
         "      cleanup();\n"
         "    }\n"
         "  }\n\n"
         "  private isStaleConnection(config: AxiosRequestConfig | undefined): boolean {\n"
-        "    const revision = (config as AxiosRequestConfig & { __connectionRevision?: number } | undefined)\n"
-        "      ?.__connectionRevision;\n"
+        f"    const revision = (config as AxiosRequestConfig & {{ {revision_field}?: number }} | undefined)\n"
+        f"      ?.{revision_field};\n"
         "    return typeof revision === 'number' && revision !== this.getConnectionRevision();\n"
         "  }\n\n"
         "  private staleConnectionError(): Error {\n"
@@ -1140,16 +1152,17 @@ def patch_api_client_connection_isolation(target: Path) -> None:
         + interceptor_header,
         'private isStaleConnection(config: AxiosRequestConfig | undefined)',
     )
-    insert_once(
-        client,
-        "    this.instance.interceptors.request.use(\n"
-        "      (config) => {\n",
-        "    this.instance.interceptors.request.use(\n"
-        "      (config) => {\n"
-        "        (config as AxiosRequestConfig & { __connectionRevision?: number })\n"
-        "          .__connectionRevision = this.getConnectionRevision();\n",
-        '.__connectionRevision = this.getConnectionRevision();',
-    )
+    if not native_owns_responses:
+        insert_once(
+            client,
+            "    this.instance.interceptors.request.use(\n"
+            "      (config) => {\n",
+            "    this.instance.interceptors.request.use(\n"
+            "      (config) => {\n"
+            "        (config as AxiosRequestConfig & { __connectionRevision?: number })\n"
+            "          .__connectionRevision = this.getConnectionRevision();\n",
+            '.__connectionRevision = this.getConnectionRevision();',
+        )
     replace_once(
         client,
         "      (response) => {\n"
@@ -1169,7 +1182,7 @@ def patch_api_client_connection_isolation(target: Path) -> None:
         "        return response;\n"
         "      },\n"
         "      (error) => {\n"
-        "        if (axios.isAxiosError(error) && this.isStaleConnection(error.config)) {\n"
+        "        if (axios.isAxiosError(error) && this.isStaleConnection(error.config ?? error.response?.config)) {\n"
         "          return Promise.reject(this.staleConnectionError());\n"
         "        }\n"
         "        return Promise.reject(this.handleError(error));\n"
@@ -1195,18 +1208,6 @@ def patch_api_client_connection_isolation(target: Path) -> None:
 
 def patch_api_client_management_namespace(target: Path) -> None:
     path = target / 'src/services/api/client.ts'
-    if '{ synchronous: true }' in read(path):
-        replace_once(
-            path,
-            '      return await this.instance.request<T>({ ...config, signal });\n',
-            '      const revision = (config as AxiosRequestConfig & { managementConnectionRevision?: number }).managementConnectionRevision;\n'
-            '      if (revision !== undefined) {\n'
-            '        // Give queued Pro writes a cancellation point before native synchronous dispatch.\n'
-            '        await Promise.resolve();\n'
-            '        if (revision !== this.connectionRevision) throw this.staleConnectionError();\n'
-            '      }\n'
-            '      return await this.instance.request<T>({ ...config, signal });\n',
-        )
     insert_once(
         path,
         "import { computeApiUrl } from '@/utils/connection';\n",
@@ -1901,6 +1902,16 @@ def patch_quota_provider_model_latest(target: Path) -> None:
     replace_once(types_path, '  setCodexQuota: (updater: QuotaUpdater<Record<string, CodexQuotaState>>) => void;\n', '  setCodexQuota: (updater: QuotaUpdater<Record<string, CodexQuotaState>>) => void;\n  setGeminiCliQuota: (updater: QuotaUpdater<Record<string, GeminiCliQuotaState>>) => void;\n')
 
     xai_data_path = target / 'src/features/quota/providers/xai/data.ts'
+    replace_once(
+        xai_data_path,
+        "import { apiCallApi, getApiCallErrorMessage } from '@/services/api';",
+        "import { getApiCallErrorMessage } from '@/services/api';\n"
+        "import { proApiCall as apiCallApi, proApiClient } from '@/pro/shared/proManagementTransport';",
+    )
+    replace_once(xai_data_path, '  const requestHeader = buildXaiRequestHeaders(file);',
+                 '  const revision = proApiClient.getConnectionRevision();\n  const requestHeader = buildXaiRequestHeaders(file);')
+    replace_once(xai_data_path, "  const weeklySummary = weeklyResult.status === 'fulfilled' ? weeklyResult.value : null;",
+                 "  proApiClient.assertConnectionRevision(revision);\n  const weeklySummary = weeklyResult.status === 'fulfilled' ? weeklyResult.value : null;")
     replace_once(
         xai_data_path,
         'const requestXaiPaidHealth = async (authIndex: string): Promise<XaiBillingSummary> => {',

@@ -33,6 +33,14 @@ Recorded before provenance implementation; verified with an isolated temporary G
 
 The artifact directory must be new or empty before capture. Occupied directories (including source directories and prior receipts) are rejected before snapshot writes, preventing source inputs from being excluded as output. Untracked snapshots also record file permission modes.
 
+## Native result ownership and Pro cancellation on v1.29.3
+
+- A native request on A can finish after A → B → A. Its caller must receive the original data or HTTP 401, with no stale version, plugin-support or logout event. A new login with the same credentials also owns a new session.
+- A queued Pro request must never reach either server after a switch. An in-flight Pro request must abort, including key-only changes, same-credential session renewal and A → B → A. A late 401 from an adapter must still produce `ERR_CANCELED` for that caller.
+- Native caller-supplied abort signals must still work. Pro calls must compose caller and connection signals and release fallback listeners on all completion paths.
+- A Pro xAI quota fetch must use one connection for billing, paid fallback and the free probe. Switching while billing is pending must suppress follow-up traffic and discard the old observation.
+- Earlier upstream versions without per-request response-event ownership still need the original shared cancellation guard for native calls.
+
 ## Fallback listener lifetime follow-up
 
 Failure cases recorded before implementation: repeated successful requests, Axios errors, plain adapter errors, request-transform errors and stale queued Pro requests must release both source listeners. Caller/connection abort must release both synchronously; an already-aborted caller must attach none. Abort and finalization cleanup must be idempotent and request-local.

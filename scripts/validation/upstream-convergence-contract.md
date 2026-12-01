@@ -22,7 +22,7 @@ Management 资产摘要；只有对应验证成功的记录才是 hosted 验证�
 | --- | --- | --- |
 | `internal/runtime/executor/helps/plugin_executor_usage.go`: `ParsePluginExecutorResponseUsage`, `ObservePluginExecutorStreamUsage` | 保留 `pluginhost/plugin_executor_usage.go` 的转换后发布时点、失败状态、响应头上下文、空流错误和模型观察；不维护协议分派、JSON 提取或字段枚举 | `plugin-responses-usage-scenarios.md`；生成树 `go test ./internal/pluginhost ./internal/runtime/executor/helps`；真实服务器 `e2e/v8-usage-http/run.py` |
 | `internal/runtime/executor/helps/usage_helpers.go`: `StreamUsageBuffer.ObserveClaudeStream`, `ObserveMergedStreamUsage`, `MergeStreamUsageDetail` | 删除 Pro `ObserveClaude`；保留 `prepareUsageRecordForPublish` 同步结算和最终请求模型观察 | `go test ./internal/runtime/executor/helps ./internal/runtime/executor`；`e2e/v8-claude-usage-http/run.py`；缓存首事件保留、错误前用量和取消终态断言不能随方法删除 |
-| `src/services/api/client.ts`: `connectionRevision`, `getConnectionRevision`, `captureConnection` | 删除第二个计数；保留 AbortController、调用方 signal 合并、旧成功/错误拒绝和 Pro 排队请求版本检查 | Management `tests/apiClientConnectionIsolation.test.ts` 和 `tests/proManagementTransport.test.ts`；地址、仅密钥、A→B→A、迟到 401/成功、主动取消、排队切换 |
+| `src/services/api/client.ts` 的 `connectionRevision` 与 `captureConnection` | v1.29.3 原生请求向调用方返回原结果，由上游屏蔽旧会话事件。Pro 请求绑定连接版本，切换时取消，排队写入在发送前拦截。早期上游仍使用共享取消逻辑。 | `managementClientV8.test.ts`、`legacyBackendProbe.test.ts`、`apiClientConnectionIsolation.test.ts`、`proManagementTransport.test.ts` 覆盖 A→B→A、迟到的成功与 401、主动取消和排队切换 |
 
 非流式 Responses 同时存在两处用量时，选择顺序由上游解析器负责（有效嵌套用量优先）；不再承诺旧 Pro 的顶层优先。结构化字段也由上游识别。无用量请求仍必须完成一次成功或失败发布，不能因解析结果为空跳过同步结算和终态记录。
 生产流式适配器此前已直接调用上游 helper，本轮删除的是残留辅助分支；该分支也交付完整 chunk，由上游遍历事件，不再截取第一条 JSON。

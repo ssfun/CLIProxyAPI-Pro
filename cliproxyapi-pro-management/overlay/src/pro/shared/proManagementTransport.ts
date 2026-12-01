@@ -1,9 +1,20 @@
 import { CanceledError, type AxiosRequestConfig } from 'axios';
 import { apiClient } from '@/services/api/client';
+import { apiCallApi } from '@/services/api/apiCall';
 
 type ProRequestConfig = AxiosRequestConfig & {
   managementApiNamespace: 'pro';
   managementConnectionRevision: number;
+};
+
+/** Bind a Pro operation using a native v8 endpoint to its initiating connection. */
+const proConnectionConfig = (config?: AxiosRequestConfig) => ({
+  ...config,
+  managementConnectionRevision: apiClient.getConnectionRevision(),
+});
+
+export const proApiCall: typeof apiCallApi = {
+  request: (payload, config) => apiCallApi.request(payload, proConnectionConfig(config)),
 };
 
 const proRequestConfig = (url: string, config?: AxiosRequestConfig): ProRequestConfig => {
@@ -14,15 +25,12 @@ const proRequestConfig = (url: string, config?: AxiosRequestConfig): ProRequestC
     throw new Error('Pro management requests require a relative API path');
   }
   return {
-    ...config,
+    ...proConnectionConfig(config),
     managementApiNamespace: 'pro',
-    // Capture synchronously: Axios runs its request interceptor in a later
-    // microtask, possibly after setConfig has switched to a different server.
-    managementConnectionRevision: apiClient.getConnectionRevision(),
   };
 };
 
-/** Same authentication, cancellation and connection fencing as the native client. */
+/** Use the configured credentials and cancel Pro traffic when its connection changes. */
 export const proApiClient = {
   getConnectionRevision: () => apiClient.getConnectionRevision(),
   assertConnectionRevision: (revision: number) => {

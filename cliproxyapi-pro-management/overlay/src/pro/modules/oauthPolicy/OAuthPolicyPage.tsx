@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { ToggleSwitch } from "@/components/ui/ToggleSwitch";
 import { authFilesApi } from "@/services/api/authFiles";
+import { proApiClient } from "@/pro/shared/proManagementTransport";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -211,6 +212,7 @@ export function OAuthPolicyPage() {
         setLoading(false);
         return;
       }
+      const revision = proApiClient.getConnectionRevision();
       setLoading(true);
       try {
         const [next, authFileResult] = await Promise.all([
@@ -220,6 +222,7 @@ export function OAuthPolicyPage() {
             .then((response) => ({ response, error: "" }))
             .catch((error) => ({ response: null, error: errorMessage(error) })),
         ]);
+        if (revision !== proApiClient.getConnectionRevision()) return;
         setSnapshot(next);
         if (authFileResult.response) {
           const nextAuthProviders = Array.from(
@@ -241,7 +244,7 @@ export function OAuthPolicyPage() {
         if (!dirtyRef.current || replaceDraft) setDraft(next.config);
         setLoadError("");
       } catch (error) {
-        setLoadError(errorMessage(error));
+        if (revision === proApiClient.getConnectionRevision()) setLoadError(errorMessage(error));
       } finally {
         setLoading(false);
       }

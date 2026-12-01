@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import type { AuthFileItem, XaiBillingSummary, XaiQuotaState } from '@/types';
-import { apiCallApi, getApiCallErrorMessage } from '@/services/api/apiCall';
+import { getApiCallErrorMessage } from '@/services/api/apiCall';
+import { proApiCall, proApiClient } from '@/pro/shared/proManagementTransport';
 import { useQuotaStore } from '@/stores';
 import {
   XAI_PAID_HEALTH_MODEL,
@@ -53,7 +54,7 @@ function xaiFileWithEffectiveRoute(file: AuthFileItem): AuthFileItem {
 }
 
 async function requestXaiFreeQuota(authIndex: string, t: TFunction) {
-  const result = await apiCallApi.request(
+  const result = await proApiCall.request(
     {
       authIndex,
       method: 'POST',
@@ -85,6 +86,7 @@ async function requestXaiFreeQuota(authIndex: string, t: TFunction) {
 }
 
 async function fetchProXaiQuota(file: AuthFileItem, t: TFunction): Promise<XaiQuotaObservation> {
+  const revision = proApiClient.getConnectionRevision();
   // Bind before any request: auth-file data may change while requests are pending.
   const quotaIdentityFingerprint = typeof file.quota_identity_fingerprint === 'string'
     ? file.quota_identity_fingerprint.trim() || undefined
@@ -93,10 +95,10 @@ async function fetchProXaiQuota(file: AuthFileItem, t: TFunction): Promise<XaiQu
   const previous = quotaIdentityFingerprint && cached?.quotaIdentityFingerprint === quotaIdentityFingerprint
     ? cached.billing
     : undefined;
-  const observed = (billing: XaiBillingSummary): XaiQuotaObservation => ({
-    ...billing,
-    quotaIdentityFingerprint,
-  });
+  const observed = (billing: XaiBillingSummary): XaiQuotaObservation => {
+    proApiClient.assertConnectionRevision(revision);
+    return { ...billing, quotaIdentityFingerprint };
+  };
   const authIndex = normalizeAuthIndex(file.auth_index ?? file.authIndex);
   const routedFile = xaiFileWithEffectiveRoute(file);
   if (authIndex && routedFile.using_api === true) {
@@ -116,6 +118,7 @@ async function fetchProXaiQuota(file: AuthFileItem, t: TFunction): Promise<XaiQu
   if (planType !== 'free') return observed(merged);
 
   if (!authIndex) return observed(merged);
+  proApiClient.assertConnectionRevision(revision);
   const freeQuota = await requestXaiFreeQuota(authIndex, t);
   return observed({ ...merged, freeQuota });
 }

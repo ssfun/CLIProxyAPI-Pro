@@ -655,10 +655,12 @@ const buildNativeProviderChannels = (
 const loadMonitoringMetaPayload = async (
   config: Config | null | undefined
 ): Promise<MonitoringMetaPayload> => {
+  const revision = apiClient.getConnectionRevision();
   const [authResult, channelResult] = await Promise.allSettled([
     authFilesApi.list(),
     apiClient.get('/openai-compatibility'),
   ]);
+  apiClient.assertConnectionRevision(revision);
 
   const authFiles =
     authResult.status === 'fulfilled' && Array.isArray(authResult.value.files)

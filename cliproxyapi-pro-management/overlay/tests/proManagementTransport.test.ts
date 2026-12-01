@@ -36,7 +36,8 @@ test('native v8 and Pro v0 share configured server, authentication and request o
     return response(config);
   };
   apiClient.setConfig({ apiBase: 'https://server.example/cpa/v0/management/', managementKey: 'test-key' });
-  await apiClient.get('/credentials');
+  const caller = new AbortController();
+  await apiClient.get('/credentials', { signal: caller.signal });
   await proApiClient.get('/usage/quota-cache', { baseURL: 'https://untrusted.example', params: { stats: 1 } });
   await proApiClient.post('/data/backups/export', { passphrase: 'test-only' }, { responseType: 'blob', timeout: 65_000 });
   expect(requests.map((request) => request.baseURL)).toEqual([

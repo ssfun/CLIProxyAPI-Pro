@@ -122,6 +122,7 @@ import {
   type AccountInspectionScheduleResponse,
 } from './api';
 import { authFilesApi } from '@/services/api/authFiles';
+import { proApiClient } from '@/pro/shared/proManagementTransport';
 import { quotaPersistenceMiddleware } from '@/pro/modules/quota';
 import { useAuthStore, useNotificationStore, useQuotaStore } from '@/stores';
 import type { AuthFileItem } from '@/types';
@@ -287,14 +288,17 @@ export function AccountInspectionPage() {
       return;
     }
 
+    const revision = proApiClient.getConnectionRevision();
     try {
       const response = await authFilesApi.list();
+      if (revision !== proApiClient.getConnectionRevision()) return;
       const files = Array.isArray(response.files) ? response.files : [];
       startTransition(() => {
         setAuthFiles(files);
         setAuthFilesLoaded(true);
       });
     } catch {
+      if (revision !== proApiClient.getConnectionRevision()) return;
       setAuthFiles([]);
       setAuthFilesLoaded(false);
     }
@@ -659,9 +663,11 @@ export function AccountInspectionPage() {
       return;
     }
 
+    const revision = proApiClient.getConnectionRevision();
     setExportingAuthFiles(true);
     try {
       const response = await authFilesApi.list();
+      proApiClient.assertConnectionRevision(revision);
       const files = Array.isArray(response.files)
         ? response.files.filter((file) =>
             isInspectableAccountInspectionAuthFile(file) &&
@@ -674,6 +680,7 @@ export function AccountInspectionPage() {
         downloadableFiles,
         ACCOUNT_INSPECTION_EXPORT_DOWNLOAD_CONCURRENCY,
         async (file) => {
+          proApiClient.assertConnectionRevision(revision);
           const name = file.name.trim();
           const download = await authFilesApi.download(name);
           const blob = download instanceof Blob
@@ -686,6 +693,7 @@ export function AccountInspectionPage() {
         }
       );
 
+      proApiClient.assertConnectionRevision(revision);
       if (entries.length === 0) {
         showNotification(t('monitoring.account_inspection_auth_files_export_empty'), 'info');
         return;
@@ -693,12 +701,14 @@ export function AccountInspectionPage() {
 
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       const archive = await buildZipArchive(entries);
+      proApiClient.assertConnectionRevision(revision);
       const providerSuffix = selectedAssetProvider === ACCOUNT_INSPECTION_ALL_PROVIDER_TYPE
         ? ''
         : `-${selectedAssetProvider}`;
       downloadBlobFile(`auth-files-export${providerSuffix}-${timestamp}.zip`, archive);
       showNotification(t('monitoring.account_inspection_auth_files_export_success', { count: entries.length }), 'success');
     } catch (error) {
+      if (revision !== proApiClient.getConnectionRevision()) return;
       showNotification(error instanceof Error ? error.message : String(error || t('common.unknown_error')), 'error');
     } finally {
       setExportingAuthFiles(false);

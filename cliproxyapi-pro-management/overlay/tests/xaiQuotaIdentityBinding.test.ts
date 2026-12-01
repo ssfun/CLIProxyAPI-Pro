@@ -74,6 +74,32 @@ function identityOf(value: unknown) {
   return (value as { quotaIdentityFingerprint?: string }).quotaIdentityFingerprint;
 }
 
+for (const status of [200, 503]) {
+  test(`connection switch during xAI billing HTTP ${status} prevents every follow-up probe`, async () => {
+    const original = { apiBase: 'https://a.invalid', managementKey: 'fixture' };
+    apiClient.setConfig(original);
+    const barrier = Promise.withResolvers<void>();
+    const urls: string[] = [];
+    probe = spyOn(apiCallApi, 'request').mockImplementation(async ({ url }) => {
+      urls.push(url);
+      await barrier.promise;
+      const body = { config: { monthlyLimit: { val: 0 }, used: { val: 0 } } };
+      return { statusCode: status, hasStatusCode: true, body, bodyText: JSON.stringify(body), header: {} };
+    });
+    try {
+      const request = PRO_XAI_CONFIG.fetchQuota({ name: 'fixture.json', auth_index: 'fixture' }, t);
+      apiClient.setConfig({ ...original, apiBase: 'https://b.invalid' });
+      apiClient.setConfig(original);
+      barrier.resolve();
+      await expect(request).rejects.toMatchObject({ code: 'ERR_CANCELED' });
+      expect(urls.sort()).toEqual([XAI_BILLING_MONTHLY_URL, XAI_BILLING_WEEKLY_URL].sort());
+    } finally {
+      barrier.resolve();
+      apiClient.setConfig({ apiBase: '', managementKey: '' });
+    }
+  });
+}
+
 test('actual manual fetch -> success state -> store -> PUT preserves observed identity', async () => {
   mockFreeQuota();
   await start();
