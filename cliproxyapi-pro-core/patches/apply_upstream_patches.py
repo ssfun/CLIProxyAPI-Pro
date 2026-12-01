@@ -4209,11 +4209,18 @@ replace_once(
     'for index, existing := range m.plugins',
 )
 auth_conductor = ROOT / 'sdk/cliproxy/auth/conductor_execution.go'
-insert_before(
+target_version_guard = '''\tif expectedVersion != 0 && ((expectedEpoch != 0 && target.RegistrationEpoch != expectedEpoch) || target.CredentialVersion != expectedVersion) {
+\t\treturn nil, errVerifyCredentialSuperseded
+\t}
+'''
+# Report a replaced Pro pin before upstream evaluates Antigravity replay ownership.
+replace_once(
     auth_conductor,
-    '\tif !preparer.ShouldPrepareRequestAuth(target) {\n',
-    '\tif !pinnedExpectedIdentityMatches(ctx, target) {\n\t\treturn nil, ErrSchedulingBlockChanged\n\t}\n\n',
-    'if !pinnedExpectedIdentityMatches(ctx, target)',
+    target_version_guard,
+    target_version_guard + '''\tif ctx != nil && !pinnedExpectedIdentityMatches(ctx, target) {
+\t\treturn nil, ErrSchedulingBlockChanged
+\t}
+''',
 )
 replace_once(
     auth_conductor,
