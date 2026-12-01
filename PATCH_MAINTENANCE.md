@@ -221,3 +221,66 @@ Validation entry points remain `scripts/validation/repo.sh` and
 bash scripts/validation/core.sh <clean-upstream>`. The generated diagnostics and
 CI validation-state identify the tested Pro and upstream inputs; this review
 header does not advance the historical convergence table's validated fields.
+
+### Core v8.1.9 guarded execution and stream delivery
+
+This scoped compatibility review uses Core v8.1.9
+`bdf40d5214b32a449547cca11cd53a1361ede83d`. The generator recognizes the exact
+v8.1.8 and v8.1.9 execution and plugin-stream layouts; mixed, partial, or unknown
+layouts still fail before any pending writes are flushed. The reviewed native
+file surface remains exactly 101 files.
+
+Attempt accounting belongs immediately before an actual executor invocation.
+The native route/interceptor error guard, active-auth synchronization, stream
+attempt cancellation, and credential-refresh retry behavior remain upstream
+owned. Native exclusions for alternate/downscoped tokens, terminal unauthorized
+errors, and terminal OAuth grants also remain intact; the existing pinned-result
+identity fence is applied under the original mutation gate and manager lock.
+These hooks can retire when native APIs provide the same Pro attempt attribution
+and diagnostic acceptance boundaries.
+
+Antigravity credentials carrying `antigravity_account_binding` are excluded
+from Pro's email-only identity reuse, both as incoming saves and as existing
+disk candidates. Native canonical filenames, proven legacy-identity recovery,
+and rejection of unproven duplicate creation must remain authoritative. Rewriting
+a bound login's filename before the native save guard can incorrectly turn it
+into a legacy targeted update; the reverse direction can overwrite a bound
+credential through an unbound email match. The remaining provider/email helper
+continues to serve unbound legacy credentials and can retire when native storage
+owns equivalent reuse for those records.
+
+For the delivery-aware plugin adapter, keep the native producer/consumer
+reconciliation, delivery wait, failure precedence, and single final publication.
+Pro model observation and empty-stream detection share the native usage mutex.
+A terminal frame delivered before cancellation keeps the upstream success
+outcome; an actual delivery error stays a failure and retains parsed model and
+token usage. The added regression checks split SSE events, delivery admission,
+response headers, and exactly one published usage record. The older adapter
+retains its existing lifecycle tests. The remaining Pro hooks can retire when
+native behavior covers equivalent empty-stream failures and final model audit.
+
+Native credits recovery already owns its conditional local and Home updates.
+Do not generate the obsolete Pro CAS helper for either recognized native
+layout; retain it only for the legacy unconditional-clear adapter. This avoids
+binding unused Pro code to the upstream cache's internal representation. Native
+credits code remains byte-for-byte upstream. The native v8.1.8 gate keeps its 22
+required outcomes. The v8.1.9 gate requires 39, retaining concurrent balance
+refresh protection and adding expired-hint recovery, explicit paid execution
+admission, and terminal quota-denial isolation. Real HTTP tests cover both
+Execute and ExecuteStream: disabled, permanent, forced, and non-quota states
+remain blocked; eligible quota and capacity states can serve an explicitly paid
+request. An upstream quota denial must preserve the original error without
+automatically retrying with credits or sending the request to another account.
+The old switched-variant automatic-fallback expectation conflicts with this
+native terminal-denial rule and remains in the full upstream baseline suite,
+rather than defining the strict recovery contract. The top-up test requires an
+active model cooldown to remain effective after balance refresh; the obsolete
+refresh fixture is omitted only after verifying this known native test layout
+and its scoped wait.
+
+The new per-turn WebSocket caller scope and continuation/Fusion routing stay
+native. Existing API key policy, Home authorization, effective model preparation,
+and final payload-rule ordering continue through their original shared entry
+points. This adaptation does not change the release freshness or complete-asset
+gates: a release must be rebuilt from the current customization commit and exact
+current upstream inputs. Local compatibility evidence is not publication proof.
