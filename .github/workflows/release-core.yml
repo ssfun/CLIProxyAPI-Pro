@@ -227,11 +227,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  validate-management:
-    needs:
-      - check-version
-      - validate-core
-      - build-core-linux
+  build-management:
+    needs: check-version
     if: needs.check-version.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -257,6 +254,83 @@ jobs:
         with:
           bun-version-file: upstream-management/package.json
 
+      - name: Set up Python for Management validation
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('upstream-management/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Validate Management customization
+        env:
+          VERSION: v${{ needs.check-version.outputs.management_version }}-pro
+        run: bash customizations-repo/scripts/validation/management.sh upstream-management
+
+      - name: Package validated Management workspace
+        run: |
+          set -euo pipefail
+          test -s upstream-management/dist/index.html
+          tar --exclude='./.git' --exclude='./node_modules' \
+            -czf "${RUNNER_TEMP}/management-validated-workspace.tar.gz" \
+            -C upstream-management .
+
+      - name: Upload validated Management workspace
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: management-validated-workspace
+          path: ${{ runner.temp }}/management-validated-workspace.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  validate-management:
+    needs:
+      - check-version
+      - build-management
+      - validate-core
+      - build-core-linux
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout customizations
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: customizations-repo
+
+      - name: Download validated Management workspace
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: management-validated-workspace
+          path: release-gate-management
+
+      - name: Restore validated Management workspace
+        run: |
+          set -euo pipefail
+          mkdir upstream-management
+          tar -xzf release-gate-management/management-validated-workspace.tar.gz \
+            -C upstream-management
+          test -s upstream-management/dist/index.html
+          test -s upstream-management/package.json
+          test -s upstream-management/bun.lock
+          test ! -e upstream-management/.git
+          test ! -e upstream-management/node_modules
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: upstream-management/package.json
+
       - name: Set up Python for release HTTP E2E
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -274,18 +348,17 @@ jobs:
           name: core-release-validation-diagnostics
           path: release-gate-fixture
 
-      - name: Cache Bun dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Bun dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('upstream-management/bun.lock') }}
           restore-keys: |
             ${{ runner.os }}-bun-
 
-      - name: Validate Management customization
-        env:
-          VERSION: v${{ needs.check-version.outputs.management_version }}-pro
-        run: bash customizations-repo/scripts/validation/management.sh upstream-management
+      - name: Install locked Management dependencies for HTTP E2E
+        working-directory: upstream-management
+        run: bun install --frozen-lockfile
 
       - name: Run release HTTP contracts on candidate and current published Core
         env:

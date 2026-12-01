@@ -284,3 +284,24 @@ and final payload-rule ordering continue through their original shared entry
 points. This adaptation does not change the release freshness or complete-asset
 gates: a release must be rebuilt from the current customization commit and exact
 current upstream inputs. Local compatibility evidence is not publication proof.
+
+### Actions validation cost and release scheduling
+
+The artifact/release group keeps complete candidate coverage while running the
+independent clean baseline only for candidate-failing native packages. Each
+selected package still executes all tests, with identical fixtures and flags;
+executor and SDK integration groups remain isolated. Build/setup errors,
+abnormal process termination, and Pro-only failures cannot be treated as known
+upstream runtime failures. A fully passing candidate needs no baseline.
+
+The strict credits gate uses the caller's explicit cache or Go's native default,
+so release checks reuse preceding compilation without changing required outcomes.
+Management's complete validation and build run in parallel with Core; a source
+workspace transfer preserves the built panel for the later real HTTP contracts.
+Only that successful contract job produces the publishable management asset.
+Retire the transfer if upstream provides an equivalent artifact contract.
+
+The measured bottlenecks, comparison evidence, and deferred checkpoint reuse
+are documented in `scripts/validation/actions-performance.md`. CI source
+provenance, publication freshness, and complete-artifact requirements remain
+mandatory when evaluating further performance changes.

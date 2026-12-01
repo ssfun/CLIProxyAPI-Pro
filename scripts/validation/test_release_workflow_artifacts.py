@@ -89,7 +89,7 @@ class ReleaseWorkflowArtifactTests(unittest.TestCase):
         core_validation = (ROOT / "scripts" / "validation" / "core.sh").read_text()
 
         validate_job_start = workflow.index("  validate-core:\n")
-        validate_job_end = workflow.index("  validate-management:\n")
+        validate_job_end = workflow.index("  build-management:\n")
         validate_job = workflow[validate_job_start:validate_job_end]
         build_job_start = workflow.index("  build-core-other:\n")
         build_job_end = workflow.index("  assemble-core-assets:\n")

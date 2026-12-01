@@ -229,7 +229,7 @@ run_go_test_group() {
     rm -f "${group_log}"
     return 0
   fi
-  if python3 - "${group_log}" <<'PY'
+  if [[ "${status}" -eq 1 ]] && python3 - "${group_log}" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -305,40 +305,54 @@ PY
   done
 }
 
+native_test_packages=(
+  ./cmd/server
+  ./internal/api
+  ./internal/api/handlers/management
+  ./internal/auth/claude
+  ./internal/client/codex/live
+  ./internal/cmd
+  ./internal/config
+  ./internal/managementasset
+  ./internal/pluginhost
+  ./internal/pluginstore
+  ./internal/redisqueue
+  ./internal/runtime/executor/helps
+  ./internal/translator/codex/openai/chat-completions
+  ./internal/translator/codex/openai/responses
+  ./sdk/api/handlers
+  ./sdk/api/handlers/claude
+  ./sdk/api/handlers/gemini
+  ./sdk/api/handlers/openai
+  ./sdk/auth
+  ./sdk/cliproxy/auth
+  ./sdk/cliproxy/executor
+  ./sdk/cliproxy/usage
+  ./sdk/pluginapi
+  ./sdk/proxyutil
+)
+
 run_upstream_test_groups() {
   local source_root="$1"
   local aggregate_log="$2"
   local include_pro_packages="$3"
+  local selection_file="${4:-}"
   local result=0
   local saw_test_failure=0
   local saw_command_failure=0
-  local packages=(
-    ./cmd/server
-    ./internal/api
-    ./internal/api/handlers/management
-    ./internal/auth/claude
-    ./internal/client/codex/live
-    ./internal/cmd
-    ./internal/config
-    ./internal/managementasset
-    ./internal/pluginhost
-    ./internal/pluginstore
-    ./internal/redisqueue
-    ./internal/runtime/executor/helps
-    ./internal/translator/codex/openai/chat-completions
-    ./internal/translator/codex/openai/responses
-    ./sdk/api/handlers
-    ./sdk/api/handlers/claude
-    ./sdk/api/handlers/gemini
-    ./sdk/api/handlers/openai
-    ./sdk/auth
-    ./sdk/cliproxy/auth
-    ./sdk/cliproxy/executor
-    ./sdk/cliproxy/usage
-    ./sdk/pluginapi
-    ./sdk/proxyutil
-  )
+  local packages=("${native_test_packages[@]}")
   : >"${aggregate_log}"
+  if [[ -n "${selection_file}" ]]; then
+    [[ "${include_pro_packages}" == "0" && -s "${selection_file}" ]] || return 2
+    local selected=()
+    local package
+    for package in "${packages[@]}"; do
+      if grep -Fqx -- "${package}" "${selection_file}"; then
+        selected+=("${package}")
+      fi
+    done
+    packages=("${selected[@]}")
+  fi
 
   # Keep this list scoped to packages containing a modified upstream file or
   # an injected Pro compatibility/test source. Generic upstream-only packages
@@ -347,18 +361,24 @@ run_upstream_test_groups() {
     packages+=(./internal/requestmeta)
     packages+=(./internal/pro/... ./internal/embeddedusage/...)
   fi
-  run_go_test_group "${source_root}" "${aggregate_log}" patch-and-pro-packages \
-    "${packages[@]}" || result=$?
-  if [[ "${result}" -eq 2 ]]; then saw_command_failure=1; elif [[ "${result}" -ne 0 ]]; then saw_test_failure=1; fi
+  if [[ "${#packages[@]}" -gt 0 ]]; then
+    run_go_test_group "${source_root}" "${aggregate_log}" patch-and-pro-packages \
+      "${packages[@]}" || result=$?
+    if [[ "${result}" -eq 2 ]]; then saw_command_failure=1; elif [[ "${result}" -ne 0 ]]; then saw_test_failure=1; fi
+  fi
 
   # These two packages must remain isolated. Combining them with the broad
   # group has triggered grouping-dependent WebSocket races in remote CI.
-  result=0
-  run_go_test_group "${source_root}" "${aggregate_log}" runtime-executor ./internal/runtime/executor || result=$?
-  if [[ "${result}" -eq 2 ]]; then saw_command_failure=1; elif [[ "${result}" -ne 0 ]]; then saw_test_failure=1; fi
-  result=0
-  run_go_test_group "${source_root}" "${aggregate_log}" sdk-cliproxy ./sdk/cliproxy || result=$?
-  if [[ "${result}" -eq 2 ]]; then saw_command_failure=1; elif [[ "${result}" -ne 0 ]]; then saw_test_failure=1; fi
+  if [[ -z "${selection_file}" ]] || grep -Fqx -- "./internal/runtime/executor" "${selection_file}"; then
+    result=0
+    run_go_test_group "${source_root}" "${aggregate_log}" runtime-executor ./internal/runtime/executor || result=$?
+    if [[ "${result}" -eq 2 ]]; then saw_command_failure=1; elif [[ "${result}" -ne 0 ]]; then saw_test_failure=1; fi
+  fi
+  if [[ -z "${selection_file}" ]] || grep -Fqx -- "./sdk/cliproxy" "${selection_file}"; then
+    result=0
+    run_go_test_group "${source_root}" "${aggregate_log}" sdk-cliproxy ./sdk/cliproxy || result=$?
+    if [[ "${result}" -eq 2 ]]; then saw_command_failure=1; elif [[ "${result}" -ne 0 ]]; then saw_test_failure=1; fi
+  fi
 
   if [[ "${saw_command_failure}" -ne 0 ]]; then return 2; fi
   if [[ "${saw_test_failure}" -ne 0 ]]; then return 1; fi
@@ -431,10 +451,19 @@ if [[ "${candidate_status}" -eq 0 ]]; then
   echo "OK: customized Core candidate passed; clean upstream baseline is not required"
 else
   echo "NOTICE: customized Core tests failed; preparing an independent clean upstream baseline" >&2
+  if [[ "${candidate_status}" -eq 2 ]]; then
+    echo "Customized Core candidate could not be executed reliably" >&2
+    exit 1
+  fi
   run_timed "prepare clean baseline" prepare_baseline_worktree
+  baseline_selection="${validation_tmp}/baseline-packages.txt"
+  run_timed "select failed native baseline packages" \
+    python3 "${repo_root}/scripts/validation/plan_go_baseline.py" \
+    "${candidate_test_log}" --source "${baseline_root}" --output "${baseline_selection}" \
+    --native-packages "${native_test_packages[@]}" ./internal/runtime/executor ./sdk/cliproxy
   baseline_status=0
   run_timed "clean upstream baseline tests" run_upstream_test_groups \
-    "${baseline_root}" "${baseline_test_log}" 0 || baseline_status=$?
+    "${baseline_root}" "${baseline_test_log}" 0 "${baseline_selection}" || baseline_status=$?
   if [[ "${baseline_status}" -eq 2 ]]; then
     echo "Clean upstream baseline could not be executed reliably" >&2
     exit 1

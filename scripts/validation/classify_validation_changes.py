@@ -35,6 +35,8 @@ def is_core_change(path: str) -> bool:
         or path in {
             "scripts/validation/core.sh",
             "scripts/validation/compare_go_test_results.py",
+            "scripts/validation/plan_go_baseline.py",
+            "scripts/validation/test_go_baseline_plan.py",
             "scripts/validation/summarize_core_validation.py",
             "scripts/validation/test_core_validation_summary.py",
             "scripts/validation/test_go_test_baseline.py",
