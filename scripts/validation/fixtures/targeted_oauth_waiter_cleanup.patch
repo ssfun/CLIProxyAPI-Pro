@@ -1,0 +1,92 @@
+diff --git a/internal/api/handlers/management/auth_files_targeted_oauth_test.go b/internal/api/handlers/management/auth_files_targeted_oauth_test.go
+--- a/internal/api/handlers/management/auth_files_targeted_oauth_test.go
++++ b/internal/api/handlers/management/auth_files_targeted_oauth_test.go
+@@ -252,9 +252,42 @@
+ 	}
+ }
+ 
++type targetedDeviceOAuthService[Device, Bundle, Storage any] interface {
++	StartDeviceFlow(context.Context) (*Device, error)
++	WaitForAuthorization(context.Context, *Device) (*Bundle, error)
++	CreateTokenStorage(*Bundle) *Storage
++}
++
++// targetedJoinedDeviceOAuthService keeps the native device flow, while exposing
++// when all HTTP work in its authorization waiter has finished.
++type targetedJoinedDeviceOAuthService[Device, Bundle, Storage any] struct {
++	targetedDeviceOAuthService[Device, Bundle, Storage]
++	done chan struct{}
++}
++
++func (s *targetedJoinedDeviceOAuthService[Device, Bundle, Storage]) StartDeviceFlow(ctx context.Context) (*Device, error) {
++	device, err := s.targetedDeviceOAuthService.StartDeviceFlow(ctx)
++	if err != nil {
++		// A failed start never launches WaitForAuthorization.
++		close(s.done)
++	}
++	return device, err
++}
++
++func (s *targetedJoinedDeviceOAuthService[Device, Bundle, Storage]) WaitForAuthorization(ctx context.Context, device *Device) (*Bundle, error) {
++	defer close(s.done)
++	return s.targetedDeviceOAuthService.WaitForAuthorization(ctx, device)
++}
++
+ func TestStartOAuthV8TargetedSessionRegistrationAcrossBuiltinProviders(t *testing.T) {
+ 	gin.SetMode(gin.TestMode)
+ 
++	var deviceWaiters []<-chan struct{}
++	trackDeviceWaiter := func() chan struct{} {
++		done := make(chan struct{})
++		deviceWaiters = append(deviceWaiters, done)
++		return done
++	}
+ 	origTransport := http.DefaultTransport
+ 	http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+ 		rec := httptest.NewRecorder()
+@@ -269,7 +302,44 @@
+ 		}
+ 		return rec.Result(), nil
+ 	})
+-	t.Cleanup(func() { http.DefaultTransport = origTransport })
++	t.Cleanup(func() {
++		// CancelOAuthSession only removes the session; the poll-context watcher
++		// cancels asynchronously. Join every waiter before restoring HTTP state.
++		timeout := time.NewTimer(10 * time.Second)
++		defer timeout.Stop()
++		for i, done := range deviceWaiters {
++			select {
++			case <-done:
++			case <-timeout.C:
++				t.Fatalf("device OAuth waiter %d did not exit after session cancellation", i)
++			}
++		}
++		http.DefaultTransport = origTransport
++	})
++
++	origKimiFactory := newKimiOAuthService
++	newKimiOAuthService = func(cfg *config.Config, domain string) kimiOAuthService {
++		return &targetedJoinedDeviceOAuthService[kimi.DeviceCodeResponse, kimi.KimiAuthBundle, kimi.KimiTokenStorage]{
++			origKimiFactory(cfg, domain), trackDeviceWaiter(),
++		}
++	}
++	t.Cleanup(func() { newKimiOAuthService = origKimiFactory })
++
++	origXAIFactory := newXAIOAuthService
++	newXAIOAuthService = func(cfg *config.Config, proxyURL string) xaiOAuthService {
++		return &targetedJoinedDeviceOAuthService[xaiauth.DeviceCodeResponse, xaiauth.AuthBundle, xaiauth.TokenStorage]{
++			origXAIFactory(cfg, proxyURL), trackDeviceWaiter(),
++		}
++	}
++	t.Cleanup(func() { newXAIOAuthService = origXAIFactory })
++
++	origMetaFactory := newMetaOAuthService
++	newMetaOAuthService = func(cfg *config.Config, proxyURL string) metaOAuthService {
++		return &targetedJoinedDeviceOAuthService[metaauth.DeviceCodeResponse, metaauth.MetaAuthBundle, metaauth.MetaTokenStorage]{
++			origMetaFactory(cfg, proxyURL), trackDeviceWaiter(),
++		}
++	}
++	t.Cleanup(func() { newMetaOAuthService = origMetaFactory })
+ 
+ 	origCodexFactory := newCodexOAuthService
+ 	newCodexOAuthService = func(*config.Config) codexOAuthService {

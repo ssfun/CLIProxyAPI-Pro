@@ -88,6 +88,29 @@ class ValidateWorkflowTests(unittest.TestCase):
         removed = [line for line in media_fixture.splitlines() if line.startswith("-") and not line.startswith("---")]
         self.assertTrue(all("newTestWebRTCAPI(t)" in line for line in removed))
 
+    def test_oauth_waiter_fixture_preserves_native_flows_and_session_assertions(self) -> None:
+        script = (ROOT / "scripts/validation/core.sh").read_text()
+        fixtures = next(line for line in script.splitlines() if "for fixture_name in " in line)
+        self.assertIn("targeted_oauth_waiter_cleanup", fixtures.split(" in ", 1)[1].split(";", 1)[0].split())
+        self.assertEqual(script.count('apply_validation_fixture_adjustments "${upstream_root}"'), 1)
+        self.assertEqual(script.count('apply_validation_fixture_adjustments "${baseline_root}"'), 1)
+
+        fixture = (ROOT / "scripts/validation/fixtures/targeted_oauth_waiter_cleanup.patch").read_text()
+        paths = [line for line in fixture.splitlines() if line.startswith("+++ ")]
+        self.assertEqual(paths, ["+++ b/internal/api/handlers/management/auth_files_targeted_oauth_test.go"])
+        # Only the unsafe cleanup is replaced; all provider cases, native HTTP
+        # responses, target/session assertions, and cancellation stay intact.
+        removed = [line for line in fixture.splitlines() if line.startswith("-") and not line.startswith("---")]
+        self.assertEqual(removed, ["-\tt.Cleanup(func() { http.DefaultTransport = origTransport })"])
+        for native_factory in (
+            "origKimiFactory(cfg, domain)",
+            "origXAIFactory(cfg, proxyURL)",
+            "origMetaFactory(cfg, proxyURL)",
+        ):
+            self.assertIn(native_factory, fixture)
+        self.assertNotIn("t.Skip", fixture)
+        self.assertNotIn("time.Sleep", fixture)
+
 
     def test_source_image_uses_buildx_cache_and_pinned_management_asset(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
