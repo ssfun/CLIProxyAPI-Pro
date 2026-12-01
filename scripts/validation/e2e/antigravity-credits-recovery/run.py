@@ -184,7 +184,6 @@ def main():
         command.extend(packages + ['-run', '^(' + '|'.join(re.escape(name) for name in sorted(top_level)) + ')$'])
         env = os.environ.copy()
         env.setdefault('GOTOOLCHAIN', 'auto')
-        env.setdefault('GOCACHE', '/tmp/cliproxy-go-build-cache')
         with (out / 'events.jsonl').open('w') as events_file:
             result = subprocess.run(command, cwd=src, env=env, stdout=events_file, stderr=subprocess.STDOUT)
     finally:
