@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/pro/apikeypolicy"
@@ -155,6 +156,7 @@ func (*apiKeyPolicyAttemptExecutor) HttpRequest(context.Context, *coreauth.Auth,
 }
 
 type apiKeyPolicyUsageCapture struct {
+	traceID string
 	records chan struct {
 		decision apikeypolicy.RequestPolicyDecision
 		record   coreusage.Record
@@ -162,11 +164,39 @@ type apiKeyPolicyUsageCapture struct {
 }
 
 func (c *apiKeyPolicyUsageCapture) HandleUsage(ctx context.Context, record coreusage.Record) {
+	if record.TraceID != c.traceID {
+		return
+	}
 	decision, _ := apikeypolicy.DecisionFromContext(ctx)
 	c.records <- struct {
 		decision apikeypolicy.RequestPolicyDecision
 		record   coreusage.Record
 	}{decision: decision, record: record}
+}
+
+func TestAPIKeyPolicyUsageCaptureKeepsMissingAttributionForItsRequest(t *testing.T) {
+	capture := &apiKeyPolicyUsageCapture{traceID: "this-request", records: make(chan struct {
+		decision apikeypolicy.RequestPolicyDecision
+		record   coreusage.Record
+	}, 2)}
+	// Neither record has a policy. Only independent request identity may decide
+	// which record is captured; missing attribution must remain observable.
+	for _, traceID := range []string{"other-request", "this-request"} {
+		capture.HandleUsage(context.Background(), coreusage.Record{TraceID: traceID, Provider: "codex", Model: "same-model", AuthID: "same-auth"})
+	}
+	select {
+	case captured := <-capture.records:
+		if captured.record.TraceID != capture.traceID || captured.decision.Snapshot != nil {
+			t.Fatalf("captured request=%q decision=%#v", captured.record.TraceID, captured.decision)
+		}
+	default:
+		t.Fatal("matching request with missing attribution was discarded")
+	}
+	select {
+	case unexpected := <-capture.records:
+		t.Fatalf("captured unrelated usage=%#v", unexpected.record)
+	default:
+	}
 }
 
 func registerAPIKeyPolicyAttemptAuths(t *testing.T, manager *coreauth.Manager, provider, model string) {
@@ -193,18 +223,24 @@ func TestAPIKeyPolicyExecuteAndStreamRetriesStayInsideAllowedProvidersAndFreezeU
 			registerAPIKeyPolicyAttemptAuths(t, manager, "codex", model)
 			registerAPIKeyPolicyAttemptAuths(t, manager, "gemini", model)
 			decision := profileDecisionForTest([]string{"codex"}, []string{model}, nil).WithModels(model, model)
-			ctx := apikeypolicy.WithDecision(context.Background(), decision)
+			traceID := uuid.NewString()
+			ctx := apikeypolicy.WithDecision(coreusage.WithTraceID(context.Background(), traceID), decision)
 			providers, errMsg := applyAPIKeyProviderPolicy(ctx, []string{"codex", "gemini"})
 			if errMsg != nil || !reflect.DeepEqual(providers, []string{"codex"}) {
 				t.Fatalf("provider intersection = %v, %#v", providers, errMsg)
 			}
-			capture := &apiKeyPolicyUsageCapture{records: make(chan struct {
+			capture := &apiKeyPolicyUsageCapture{traceID: traceID, records: make(chan struct {
 				decision apikeypolicy.RequestPolicyDecision
 				record   coreusage.Record
 			}, 4)}
 			pluginName := "api-key-policy-real-retry-" + map[bool]string{false: "execute", true: "stream"}[stream]
 			coreusage.RegisterNamedPlugin(pluginName, capture)
 			defer coreusage.UnregisterNamedPlugin(pluginName, capture)
+			// The global asynchronous usage bus can deliver other requests to a
+			// newly registered plugin. Match this request, even when model/auth match.
+			coreusage.PublishRecord(coreusage.WithTraceID(context.Background(), "other-"+traceID), coreusage.Record{
+				Provider: "codex", Model: model, AuthID: "codex-policy-attempt-a",
+			})
 			if stream {
 				result, err := manager.ExecuteStream(ctx, providers, coreexecutor.Request{Model: model}, coreexecutor.Options{Stream: true})
 				if err != nil {
@@ -232,7 +268,7 @@ func TestAPIKeyPolicyExecuteAndStreamRetriesStayInsideAllowedProvidersAndFreezeU
 				case captured := <-capture.records:
 					attribution := captured.decision.UsageAttribution()
 					if attribution.APIKeyPolicyID != "policy" || attribution.ProfileID != "profile" || attribution.RequestedModel != model || attribution.EffectiveModel != model {
-						t.Fatalf("attempt attribution=%#v", attribution)
+						t.Fatalf("attempt attribution=%#v trace=%q provider=%q model=%q auth=%q", attribution, captured.record.TraceID, captured.record.Provider, captured.record.Model, captured.record.AuthID)
 					}
 					if captured.record.AttemptIndex == nil || *captured.record.AttemptIndex != attempt {
 						t.Fatalf("attempt index=%v, want %d", captured.record.AttemptIndex, attempt)
