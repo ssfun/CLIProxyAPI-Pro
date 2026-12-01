@@ -132,6 +132,50 @@ func TestFileTokenStoreSaveDoesNotGuessUnsupportedProviderIdentity(t *testing.T)
 	}
 }
 
+func TestFileTokenStoreSaveDoesNotReuseBoundAntigravityIdentityByEmail(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		fileName string
+		binding  string
+	}{
+		{name: "different bound account", fileName: "antigravity-new-account.json", binding: "new-account"},
+		{name: "unbound legacy account", fileName: "antigravity-user@example.com.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseDir := t.TempDir()
+			oldPath := filepath.Join(baseDir, "antigravity-old-account.json")
+			oldJSON := []byte(`{"type":"antigravity","antigravity_account_binding":"old-account","email":"user@example.com","access_token":"old","disabled":true}`)
+			if err := os.WriteFile(oldPath, oldJSON, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			store := NewFileTokenStore()
+			store.SetBaseDir(baseDir)
+			auth := &cliproxyauth.Auth{
+				ID: tc.fileName, FileName: tc.fileName, Provider: "antigravity",
+				Metadata: map[string]any{"type": "antigravity", "email": "user@example.com", "access_token": "new"},
+			}
+			if tc.binding != "" {
+				auth.Metadata["antigravity_account_binding"] = tc.binding
+			}
+			savedPath, err := store.Save(cliproxyauth.WithAuthCreationIntent(t.Context()), auth)
+			if err != nil {
+				t.Fatalf("Save() error = %v", err)
+			}
+			if savedPath != filepath.Join(baseDir, tc.fileName) || auth.ID != tc.fileName || auth.FileName != tc.fileName || TakeReusedExistingAuthIdentity(auth) {
+				t.Fatalf("Save() retargeted the account by email: path=%q id=%q file=%q", savedPath, auth.ID, auth.FileName)
+			}
+			persisted, errRead := os.ReadFile(oldPath)
+			if errRead != nil || string(persisted) != string(oldJSON) {
+				t.Fatalf("Save() changed the existing bound credential: %v", errRead)
+			}
+			entries, errList := store.List(t.Context())
+			if errList != nil || len(entries) != 2 {
+				t.Fatalf("List() = %d credentials, %v; want independent credentials", len(entries), errList)
+			}
+		})
+	}
+}
+
 func TestFileTokenStoreSaveDoesNotReuseClaudeAcrossOrganizations(t *testing.T) {
 	for _, organization := range []string{"organization-b", ""} {
 		t.Run(organization, func(t *testing.T) {

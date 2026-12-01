@@ -53,17 +53,29 @@ complete native contracts:
 | Native behavior | Additional required tests | Required outcomes |
 | --- | --- | --- |
 | v8.1.8 | `TestAntigravityManagerExecuteAndStream_ToppedUpCreditsRecoverDuringQuotaCooldown`, including `execute` and `execute_stream` | 8 top-level tests + 14 named subtests = 22 |
-| v8.1.9 | `TestAntigravityManagerExecuteAndStream_ToppedUpCreditsDoNotBypassQuotaCooldown` (`execute`, `execute_stream`); `TestMaybeRefreshAntigravityCreditsHint_RefreshesExpiredHintAndRecoversCredits`; `TestAntigravityManagerCreditsFallback_SwitchedVariantRecoversDespiteSourceModelCooldown_Issue8182` (`execute`, `stream`) | 10 top-level tests + 16 named subtests = 26 |
+| v8.1.9 | `TestAntigravityManagerExecuteAndStream_ToppedUpCreditsDoNotBypassQuotaCooldown` (`execute`, `execute_stream`); `TestMaybeRefreshAntigravityCreditsHint_RefreshesExpiredHintAndRecoversCredits`; `TestAntigravityExecutorDirectModelCreditsAdmission_Issue8182` (6 cases each for `execute` and `stream`); `TestAntigravityCreditsFallbackDoesNotSendAcrossAccounts` (`non_stream`, `stream`) | 11 top-level tests + 28 named subtests = 39 |
 
 The v8.1.9 contract distinguishes billing recovery from model admission. A real
 HTTP top-up restores the 2516-credit hint and clears the permanent credits failure,
 but an independent model cooldown must still return the original denial without
 another inference request. The expired-hint test also requires a successful
-HTTP balance refresh. The switched-variant test requires successful Manager
-Execute and ExecuteStream recovery on the actual eligible target model despite a
-concurrent cooldown on the source variant: exactly two inference requests, with
-paid credits enabled only on the retry. These positive recovery checks accompany
-the no-bypass contract.
+HTTP balance refresh. With explicit paid-usage authorization, the direct-model
+test requires successful HTTP inference with `GOOGLE_ONE_AI` credits on eligible
+quota/capacity states, and zero inference calls for disabled models, permanent
+unavailability, forced cooldowns, or active non-quota cooldowns. All six cases
+must pass through both Execute and ExecuteStream.
+
+Core v8.1.9 also makes explicit upstream quota denials terminal: they do not
+authorize an automatic paid retry or cross-account fallback. The real HTTP
+isolation test requires the original 429 after exactly one call to account A and
+zero calls to account B, even when B has an available credit balance. It then
+requires a separately authorized normal request to B to succeed without account
+A's conversation data or a paid-credits flag. Both non-streaming and streaming
+paths must pass. The old Issue8182 Manager switched-variant automatic-retry test
+still expects the superseded behavior and fails on clean v8.1.9; it remains in
+the full-package baseline comparison, while this runner enforces the native
+explicit-admission and terminal-denial contracts. No production policy is
+changed to accommodate that old expectation.
 
 Unknown, mixed, duplicate, or incomplete layouts fail before Go runs, including
 both top-up declarations together or a new declaration without its positive

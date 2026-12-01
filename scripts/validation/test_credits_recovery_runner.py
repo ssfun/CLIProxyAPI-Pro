@@ -91,14 +91,14 @@ class CreditsRecoveryRunnerTests(unittest.TestCase):
         return receipt
 
     def test_required_test_outcomes(self):
-        expected_counts = {None: (2, 0), 'v8.1.8': (8, 14), 'v8.1.9': (10, 16)}
+        expected_counts = {None: (2, 0), 'v8.1.8': (8, 14), 'v8.1.9': (11, 28)}
         for mode, behavior, required in OUTCOME_CASES:
             self.assertEqual((sum('/' not in name for name in required), sum('/' in name for name in required)), expected_counts[behavior])
             passes = [{'Action': 'pass', 'Test': name} for name in sorted(required)]
             with self.subTest(mode=mode, behavior=behavior, case='all_pass'):
                 receipt = self.assert_gate(mode, passes, native_behavior=behavior)
                 self.assertEqual(set(receipt['required_tests']), required)
-                self.assertEqual(len(receipt['validated_sources_sha256']), {None: 1, 'v8.1.8': 5, 'v8.1.9': 6}[behavior])
+                self.assertEqual(len(receipt['validated_sources_sha256']), {None: 1, 'v8.1.8': 5, 'v8.1.9': 7}[behavior])
             with self.subTest(mode=mode, behavior=behavior, case='process_failure'):
                 self.assert_gate(mode, passes, process_code=1, should_pass=False, native_behavior=behavior)
             with self.subTest(mode=mode, behavior=behavior, case='failed_event'):
@@ -152,8 +152,10 @@ class CreditsRecoveryRunnerTests(unittest.TestCase):
             if behavior == 'v8.1.9':
                 layout_cases.update({
                     'missing_expired_hint_recovery': lambda core: (core / credits_tests).write_text((core / credits_tests).read_text().replace(CONTRACT['EXPIRED_HINT_RECOVERY'], 'TestRemoved')),
-                    'missing_switched_variant_recovery': lambda core: (core / 'internal/runtime/executor/antigravity_executor_issue8182_test.go').write_text('package executor\n'),
-                    'missing_switched_variant_file': lambda core: (core / 'internal/runtime/executor/antigravity_executor_issue8182_test.go').unlink(),
+                    'missing_direct_model_admission': lambda core: (core / 'internal/runtime/executor/antigravity_executor_issue8182_test.go').write_text('package executor\n'),
+                    'missing_direct_model_file': lambda core: (core / 'internal/runtime/executor/antigravity_executor_issue8182_test.go').unlink(),
+                    'missing_terminal_denial_isolation': lambda core: (core / 'internal/runtime/executor/antigravity_failover_e2e_test.go').write_text('package executor\n'),
+                    'missing_terminal_denial_file': lambda core: (core / 'internal/runtime/executor/antigravity_failover_e2e_test.go').unlink(),
                 })
             for name, mutate in layout_cases.items():
                 with self.subTest(behavior=behavior, case=name):

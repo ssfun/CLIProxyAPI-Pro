@@ -239,6 +239,16 @@ identity fence is applied under the original mutation gate and manager lock.
 These hooks can retire when native APIs provide the same Pro attempt attribution
 and diagnostic acceptance boundaries.
 
+Antigravity credentials carrying `antigravity_account_binding` are excluded
+from Pro's email-only identity reuse, both as incoming saves and as existing
+disk candidates. Native canonical filenames, proven legacy-identity recovery,
+and rejection of unproven duplicate creation must remain authoritative. Rewriting
+a bound login's filename before the native save guard can incorrectly turn it
+into a legacy targeted update; the reverse direction can overwrite a bound
+credential through an unbound email match. The remaining provider/email helper
+continues to serve unbound legacy credentials and can retire when native storage
+owns equivalent reuse for those records.
+
 For the delivery-aware plugin adapter, keep the native producer/consumer
 reconciliation, delivery wait, failure precedence, and single final publication.
 Pro model observation and empty-stream detection share the native usage mutex.
@@ -254,12 +264,19 @@ Do not generate the obsolete Pro CAS helper for either recognized native
 layout; retain it only for the legacy unconditional-clear adapter. This avoids
 binding unused Pro code to the upstream cache's internal representation. Native
 credits code remains byte-for-byte upstream. The native v8.1.8 gate keeps its 22
-required outcomes. The v8.1.9 gate requires 26, retaining concurrent balance
-refresh protection and adding expired-hint recovery and successful switched-model
-requests while respecting the source model's cooldown. Its top-up test now
-requires an active model cooldown to remain effective after balance refresh;
-the obsolete refresh fixture is omitted only after verifying this known native
-test layout and its scoped wait.
+required outcomes. The v8.1.9 gate requires 39, retaining concurrent balance
+refresh protection and adding expired-hint recovery, explicit paid execution
+admission, and terminal quota-denial isolation. Real HTTP tests cover both
+Execute and ExecuteStream: disabled, permanent, forced, and non-quota states
+remain blocked; eligible quota and capacity states can serve an explicitly paid
+request. An upstream quota denial must preserve the original error without
+automatically retrying with credits or sending the request to another account.
+The old switched-variant automatic-fallback expectation conflicts with this
+native terminal-denial rule and remains in the full upstream baseline suite,
+rather than defining the strict recovery contract. The top-up test requires an
+active model cooldown to remain effective after balance refresh; the obsolete
+refresh fixture is omitted only after verifying this known native test layout
+and its scoped wait.
 
 The new per-turn WebSocket caller scope and continuation/Fusion routing stay
 native. Existing API key policy, Home authorization, effective model preparation,

@@ -25,7 +25,8 @@ NATIVE_AUTH = 'func ClearAntigravityCreditsUnavailableHintForAuthChecked(auth *A
 TOP_UP = 'TestAntigravityManagerExecuteAndStream_ToppedUpCreditsRecoverDuringQuotaCooldown'
 TOP_UP_COOLDOWN = 'TestAntigravityManagerExecuteAndStream_ToppedUpCreditsDoNotBypassQuotaCooldown'
 EXPIRED_HINT_RECOVERY = 'TestMaybeRefreshAntigravityCreditsHint_RefreshesExpiredHintAndRecoversCredits'
-SWITCHED_VARIANT_RECOVERY = 'TestAntigravityManagerCreditsFallback_SwitchedVariantRecoversDespiteSourceModelCooldown_Issue8182'
+DIRECT_MODEL_CREDITS_ADMISSION = 'TestAntigravityExecutorDirectModelCreditsAdmission_Issue8182'
+TERMINAL_DENIAL_ISOLATION = 'TestAntigravityCreditsFallbackDoesNotSendAcrossAccounts'
 LEGACY_TESTS = {'TestProCreditsRecoveryPublicationOrdering', TOP_UP}
 NATIVE_TEST_SOURCES = {
     EXECUTOR + '/antigravity_executor_credits_test.go': {
@@ -67,12 +68,25 @@ NATIVE_V819_TEST_SOURCES = {
     EXECUTOR + '/antigravity_executor_credits_test.go': (
         NATIVE_TEST_SOURCES[EXECUTOR + '/antigravity_executor_credits_test.go'] - {TOP_UP}
     ) | {TOP_UP_COOLDOWN, EXPIRED_HINT_RECOVERY},
-    EXECUTOR + '/antigravity_executor_issue8182_test.go': {SWITCHED_VARIANT_RECOVERY},
+    EXECUTOR + '/antigravity_executor_issue8182_test.go': {DIRECT_MODEL_CREDITS_ADMISSION},
+    EXECUTOR + '/antigravity_failover_e2e_test.go': {TERMINAL_DENIAL_ISOLATION},
 }
 NATIVE_V819_SUBTESTS = {
     **{parent: children for parent, children in NATIVE_SUBTESTS.items() if parent != TOP_UP},
     TOP_UP_COOLDOWN: ('execute', 'execute_stream'),
-    SWITCHED_VARIANT_RECOVERY: ('execute', 'stream'),
+    DIRECT_MODEL_CREDITS_ADMISSION: tuple(
+        mode + '/' + case
+        for mode in ('execute', 'stream')
+        for case in (
+            'model_status_disabled',
+            'permanent_unavailability',
+            'forced_model_cooldown',
+            'active_non_quota_cooldown_403',
+            'eligible_quota_429_cooldown',
+            'eligible_capacity_503_cooldown',
+        )
+    ),
+    TERMINAL_DENIAL_ISOLATION: ('non_stream', 'stream'),
 }
 
 

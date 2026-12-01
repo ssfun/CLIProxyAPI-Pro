@@ -1,12 +1,12 @@
 package auth
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/MoeForge/moego/json"
 	claudeauth "github.com/router-for-me/CLIProxyAPI/v7/internal/auth/claude"
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v7/internal/auth/xai"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
@@ -62,8 +62,12 @@ func resolveProviderFileIdentity(provider string, metadata map[string]any) (prov
 		identity.strongKey = authMetadataString(metadata, "sub", "subject", "user_id")
 		identity.companion = email
 	case "antigravity":
-		// Google userinfo supplies a verified account email and the current
-		// upstream already treats it as the credential filename identity.
+		// Upstream owns subject-bound logins and proven legacy migrations.
+		// Email-only reuse must not retarget them or overwrite bound files.
+		if _, bound := metadata["antigravity_account_binding"]; bound {
+			return providerFileIdentity{}, false
+		}
+		// Unbound legacy credentials retain their email-based file identity.
 		identity.strongKey = email
 	case "gemini-cli", "gemini", "vertex":
 		identity.strongKey = authMetadataString(metadata, "project_id")
