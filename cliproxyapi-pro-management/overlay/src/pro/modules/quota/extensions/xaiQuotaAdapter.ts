@@ -6,10 +6,10 @@ import {
   XAI_PAID_HEALTH_MODEL,
   XAI_REQUEST_HEADERS,
   createStatusError,
-  isXaiUsingOfficialAPI,
 } from '@/utils/quota';
 import { XAI_CONFIG, requestXaiPaidHealth } from '@/features/quota/providers/xai/data';
 import type { QuotaProviderData } from '@/features/quota/providers/types';
+import { isRecord } from '@/utils/helpers';
 import { normalizeAuthIndex } from '@/utils/authIndex';
 import {
   XAI_FREE_QUOTA_PROBE_URL,
@@ -22,6 +22,35 @@ import {
 
 const REQUEST_TIMEOUT_MS = 15_000;
 type XaiQuotaObservation = XaiBillingSummary & { quotaIdentityFingerprint?: string };
+
+const nestedAuthKeys = ['metadata', 'attributes', 'oauth', 'raw', 'credential', 'auth'] as const;
+
+function xaiFileWithEffectiveRoute(file: AuthFileItem): AuthFileItem {
+  if (typeof file.using_api === 'boolean' && !nestedAuthKeys.some((key) => isRecord(file[key]))) {
+    return file;
+  }
+
+  // Older servers can return conflicting route hints. Give the native paid-tier
+  // classifier one effective flag while preserving nested prefixes and tokens.
+  let legacyOfficial = false;
+  function normalize(record: Record<string, unknown>, depth: number): Record<string, unknown> {
+    const { using_api, usingApi, ...normalized } = record;
+    const value = using_api ?? usingApi;
+    if (value === true || value === 1 || (typeof value === 'string' && /^(true|1|yes|y|on)$/i.test(value.trim()))) {
+      legacyOfficial = true;
+    }
+    if (depth < 2) {
+      for (const key of nestedAuthKeys) {
+        const child = record[key];
+        if (isRecord(child)) normalized[key] = normalize(child, depth + 1);
+      }
+    }
+    return normalized;
+  }
+
+  const normalized = normalize(file, 0);
+  return { ...file, ...normalized, using_api: typeof file.using_api === 'boolean' ? file.using_api : legacyOfficial };
+}
 
 async function requestXaiFreeQuota(authIndex: string, t: TFunction) {
   const result = await apiCallApi.request(
@@ -46,6 +75,7 @@ async function requestXaiFreeQuota(authIndex: string, t: TFunction) {
     },
     { timeout: REQUEST_TIMEOUT_MS }
   );
+  if (result.xaiCliQuotaSource === false) throw new Error(t('xai_quota.empty_data'));
   const quota = parseXaiFreeQuotaProbe(result, XAI_PAID_HEALTH_MODEL);
   if (quota) return quota;
   if (result.statusCode < 200 || result.statusCode >= 300) {
@@ -68,14 +98,15 @@ async function fetchProXaiQuota(file: AuthFileItem, t: TFunction): Promise<XaiQu
     quotaIdentityFingerprint,
   });
   const authIndex = normalizeAuthIndex(file.auth_index ?? file.authIndex);
-  if (authIndex && isXaiUsingOfficialAPI(file)) {
+  const routedFile = xaiFileWithEffectiveRoute(file);
+  if (authIndex && routedFile.using_api === true) {
     const billing = await requestXaiPaidHealth(authIndex);
-    return observed(mergeXaiBillingRuntimeState({ ...billing, planType: 'paid' }, previous));
+    return observed(mergeXaiBillingRuntimeState(billing, previous));
   }
 
-  const billing = await XAI_CONFIG.fetchQuota(file, t);
+  const billing = await XAI_CONFIG.fetchQuota(routedFile, t);
   if (billing.mode === 'paid-health') {
-    return observed(mergeXaiBillingRuntimeState({ ...billing, planType: 'paid' }, previous));
+    return observed(mergeXaiBillingRuntimeState(billing, previous));
   }
 
   const planType =

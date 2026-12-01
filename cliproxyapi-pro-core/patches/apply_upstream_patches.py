@@ -1515,6 +1515,13 @@ replace_once(
     'applyProXAIHTTPRequestIdentity(req, auth)',
 )
 
+insert_before(
+    xai_executor,
+    '\thttpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)',
+    '\tif shouldObserveXAIQuota(auth) {\n\t\tctx = withXAIResponseTracking(ctx, nil)\n\t}\n',
+    'ctx = withXAIResponseTracking(ctx, nil)',
+)
+
 xai_executor_execute = ROOT / 'internal/runtime/executor/xai_executor_execute.go'
 replace_once(
     xai_executor_execute,
@@ -1536,38 +1543,18 @@ replace_once(
     'ctx = withXAIQuotaObserver(ctx, auth, req.Model)',
 )
 xai_websocket_executor = ROOT / 'internal/runtime/executor/xai_websockets_executor.go'
-replace_once(
+insert_before(
     xai_websocket_executor,
-    '''func (e *XAIWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ *cliproxyexecutor.StreamResult, err error) {
-''',
-    '''func (e *XAIWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ *cliproxyexecutor.StreamResult, err error) {
-\tctx = withXAIQuotaObserver(ctx, auth, req.Model)
-''',
+    '\t\treturn e.executeCompactionTriggerFromWebsocketContext(ctx, auth, req, opts, idMapper)',
+    '\t\tctx = withXAIQuotaObserver(ctx, auth, req.Model)\n',
     'ctx = withXAIQuotaObserver(ctx, auth, req.Model)',
 )
-# Upstream v8.0.67 centralizes retry-dial failure recording in
-# recordWebsocketDialRetryFailure. Keep the old rejection hook for older
-# releases, but validate the native helper and call site when present.
-xai_websocket_text = read(xai_websocket_executor)
-xai_retry_anchor = '''\t\t\t\tbodyErrRetry := websocketHandshakeBody(respHSRetry)
-\t\t\t\tcloseHTTPResponseBody(respHSRetry, "xai websockets executor: close handshake response body error")
-'''
-if xai_retry_anchor in xai_websocket_text:
-    replace_once(
-        xai_websocket_executor,
-        xai_retry_anchor,
-        '''\t\t\t\tbodyErrRetry := websocketHandshakeBody(respHSRetry)
-\t\t\t\tif respHSRetry != nil {
-\t\t\t\t\thelps.RecordAPIWebsocketUpgradeRejection(ctx, e.cfg, websocketUpgradeRequestLog(wsReqLog), respHSRetry.StatusCode, respHSRetry.Header.Clone(), bodyErrRetry)
-\t\t\t\t}
-\t\t\t\tcloseHTTPResponseBody(respHSRetry, "xai websockets executor: close handshake response body error")
-''',
-        'helps.RecordAPIWebsocketUpgradeRejection(ctx, e.cfg, websocketUpgradeRequestLog(wsReqLog), respHSRetry.StatusCode',
-    )
-else:
-    native_retry_call = 'bodyErrRetry := recordWebsocketDialRetryFailure(ctx, e.cfg, wsReqLog, respHSRetry, errDialRetry)'
-    if xai_websocket_text.count(native_retry_call) != 1:
-        raise SystemExit('expected native websocket retry failure recording in xai_websockets_executor.go')
+insert_before(
+    xai_websocket_executor,
+    '\twsURL, err := buildXAIResponsesWebsocketURL(httpURL)',
+    '\tctx = withXAIWebsocketQuotaObserver(ctx, auth, req.Model, httpURL)\n',
+    'ctx = withXAIWebsocketQuotaObserver(ctx, auth, req.Model, httpURL)',
+)
 
 # Upstream owns the quota capability, RPC transport and reset/describe endpoints.
 # Keep only the Pro snapshot fields needed for persisted quota and legacy plugins.
@@ -4224,7 +4211,7 @@ replace_once(
 auth_conductor = ROOT / 'sdk/cliproxy/auth/conductor_execution.go'
 insert_before(
     auth_conductor,
-    '\n\tif !preparer.ShouldPrepareRequestAuth(target) {\n',
+    '\tif !preparer.ShouldPrepareRequestAuth(target) {\n',
     '\tif !pinnedExpectedIdentityMatches(ctx, target) {\n\t\treturn nil, ErrSchedulingBlockChanged\n\t}\n\n',
     'if !pinnedExpectedIdentityMatches(ctx, target)',
 )
@@ -5090,28 +5077,6 @@ replace_once(
     '  panel-github-repository: "https://github.com/router-for-me/Cli-Proxy-API-Management-Center"',
     f'  panel-github-repository: "{PRO_PANEL_REPOSITORY}"',
 )
-insert_before(
-    config_example,
-    '    example:\n',
-    '''    # Optional Pro plugin: subtract xAI OAuth models by detected account plan.
-    # oauth-model-policy:
-    #   enabled: true
-    #   priority: 10
-    #   cache-ttl: 30m
-    #   resolve-timeout: 15s
-    #   providers:
-    #     xai:
-    #       plans:
-    #         free:
-    #           excluded-models: ["grok-pro-*"]
-    #         supergrok:
-    #           excluded-models: ["grok-4.5-*"]
-    #         _unknown:
-    #           excluded-models: ["grok-pro-*"]
-
-''',
-    'Optional Pro plugin: subtract xAI OAuth models by detected account plan.',
-)
 updater = ROOT / 'internal/managementasset/updater.go'
 replace_once(
     updater,
@@ -5746,6 +5711,9 @@ replace_once(
 \t\tentry["plan_type"] = plan
 \t}
 \tif strings.EqualFold(strings.TrimSpace(auth.Provider), "xai") {
+\t\tif quota.v8 {
+\t\t\tentry["using_api"] = xaiInspectionUsingAPI(auth)
+\t\t}
 \t\tentry["quota_identity_fingerprint"] = xaiAccountQuotaIdentityFingerprint(accountFromAuth(auth))
 \t}
 \t// Expose priority from Attributes (set by synthesizer from JSON "priority" field).
@@ -5847,6 +5815,25 @@ replace_once(
 '''.replace('__API_CALL_TRANSPORT_ARGS__', api_call_transport_args).replace('__EXECUTOR_AUTH_ARGS__', executor_auth_args),
 )
 replace_once(
+    api_tools,
+    'type apiCallResponse struct {\n',
+    'type apiCallResponse struct {\n\tXAICLIQuotaSource *bool `json:"xai_cli_quota_source,omitempty"`\n',
+    'json:"xai_cli_quota_source,omitempty"',
+)
+replace_once(
+    api_tools,
+    '\tc.JSON(http.StatusOK, apiCallResponse{\n',
+    '''\tvar xaiCLIQuotaSource *bool
+\tif c.GetBool(ConfigV8ContextKey) && useExecutor && auth != nil && strings.EqualFold(auth.Provider, "xai") && req.URL.Path == "/v1/responses" {
+\t\tcli := executor.XAIResponseUsesCLIQuota(auth, resp, respBody)
+\t\txaiCLIQuotaSource = &cli
+\t}
+\tc.JSON(http.StatusOK, apiCallResponse{
+\t\tXAICLIQuotaSource: xaiCLIQuotaSource,
+''',
+    'cli := executor.XAIResponseUsesCLIQuota(auth, resp, respBody)',
+)
+replace_once(
     auth_files,
     '''		"runtime_only":   runtimeOnly,
 		"source":         "memory",
@@ -5873,6 +5860,13 @@ replace_once(
 					}
 				}
 				if strings.EqualFold(strings.TrimSpace(typeValue), "xai") {
+					if c.GetBool(ConfigV8ContextKey) {
+						// The upstream file synthesizer tags file credentials as OAuth.
+						fileData["using_api"] = xaiInspectionUsingAPI(&coreauth.Auth{
+							Attributes: map[string]string{"auth_kind": "oauth"},
+							Metadata: map[string]any{"using_api": ojson.GetBytes(data, "using_api").Value()},
+						})
+					}
 					if plan := xaiAuthFilePlanTypeFromRaw(ojson.GetBytes(data, "access_token").String()); plan != "" {
 						fileData["plan_type"] = plan
 					}
@@ -6565,22 +6559,10 @@ replace_once(
 ''',
     '''func RecordAPIWebsocketUpgradeRejection(ctx context.Context, cfg *config.Config, info UpstreamRequestLog, status int, headers http.Header, body []byte) {
 \trequestmeta.ObserveUpstreamResponse(ctx, status, headers, body)
+\tctx = requestmeta.WithoutUpstreamResponseObserver(ctx)
 \tlogging.SetResponseHeaders(ctx, headers)
 ''',
     'func RecordAPIWebsocketUpgradeRejection(ctx context.Context, cfg *config.Config, info UpstreamRequestLog, status int, headers http.Header, body []byte) {\n\trequestmeta.ObserveUpstreamResponse',
-)
-replace_once(
-    logging_helpers,
-    '''\tRecordAPIRequest(ctx, cfg, info)
-\tRecordAPIResponseMetadata(ctx, cfg, status, headers)
-\tAppendAPIResponseChunk(ctx, cfg, body)
-''',
-    '''\tRecordAPIRequest(ctx, cfg, info)
-\tlogOnlyCtx := requestmeta.WithoutUpstreamResponseObserver(ctx)
-\tRecordAPIResponseMetadata(logOnlyCtx, cfg, status, headers)
-\tAppendAPIResponseChunk(logOnlyCtx, cfg, body)
-''',
-    'logOnlyCtx := requestmeta.WithoutUpstreamResponseObserver(ctx)',
 )
 replace_once(
     logging_helpers,

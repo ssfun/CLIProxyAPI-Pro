@@ -12,9 +12,9 @@ import (
 )
 
 type observedUpstreamResponse struct {
-	status  int
-	header  http.Header
-	body    string
+	status int
+	header http.Header
+	body   string
 }
 
 func TestResponseObserverRunsWhenRequestLoggingIsDisabled(t *testing.T) {
@@ -62,22 +62,24 @@ func TestWebsocketUpgradeRejectionIsObservedOnce(t *testing.T) {
 	header.Set("Retry-After", "30")
 	body := []byte(`{"error":"rate limit"}`)
 	cfg := &config.Config{}
-	cfg.RequestLog = true
+	for _, enabled := range []bool{true, false} {
+		cfg.RequestLog = enabled
+		observations = nil
+		RecordAPIWebsocketUpgradeRejection(
+			ctx,
+			cfg,
+			UpstreamRequestLog{URL: "https://example.test/ws", Method: http.MethodGet},
+			http.StatusTooManyRequests,
+			header,
+			body,
+		)
 
-	RecordAPIWebsocketUpgradeRejection(
-		ctx,
-		cfg,
-		UpstreamRequestLog{URL: "https://example.test/ws", Method: http.MethodGet},
-		http.StatusTooManyRequests,
-		header,
-		body,
-	)
-
-	if len(observations) != 1 {
-		t.Fatalf("observations = %#v, want exactly one", observations)
-	}
-	got := observations[0]
-	if got.status != http.StatusTooManyRequests || got.header.Get("Retry-After") != "30" || got.body != string(body) {
-		t.Fatalf("rejection observation = %#v", got)
+		if len(observations) != 1 {
+			t.Fatalf("observations = %#v, want exactly one", observations)
+		}
+		got := observations[0]
+		if got.status != http.StatusTooManyRequests || got.header.Get("Retry-After") != "30" || got.body != string(body) {
+			t.Fatalf("rejection observation = %#v", got)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import type { XaiQuotaState } from '@/types';
 import { XaiQuotaBody } from '@/features/quota/providers/xai/XaiQuotaBody';
+import { XAI_SUPERGROK_LIMIT_CENTS, XAI_SUPERGROK_HEAVY_LIMIT_CENTS } from '@/features/quota/cardTier';
 import { QuotaMeter } from '@/features/quota/components/QuotaMeter';
 import type { QuotaBodyProps } from '@/features/quota/types';
 import { XAI_PAID_HEALTH_MODEL } from '@/utils/quota';
@@ -24,7 +25,8 @@ export function ProXaiQuotaBody(props: QuotaBodyProps<XaiQuotaState>) {
     billing?.mode === 'paid-health' ||
     Boolean(
       billing?.planLabel ??
-        (billing?.monthlyLimitCents === 15_000 || billing?.monthlyLimitCents === 150_000)
+        (billing?.monthlyLimitCents === XAI_SUPERGROK_LIMIT_CENTS ||
+          billing?.monthlyLimitCents === XAI_SUPERGROK_HEAVY_LIMIT_CENTS)
     );
   const showProPlan = Boolean(
     planType && billing?.mode !== 'paid-health' && planType !== 'free' && !nativePlanRendered

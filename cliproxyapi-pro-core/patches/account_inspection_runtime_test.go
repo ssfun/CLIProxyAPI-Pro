@@ -136,6 +136,7 @@ func (e *xaiInspectionRoutingExecutor) HttpRequest(_ context.Context, _ *coreaut
 		body = e.billingBody
 	}
 	return &http.Response{
+		Request:    req,
 		StatusCode: status,
 		Header:     header,
 		Body:       io.NopCloser(strings.NewReader(body)),

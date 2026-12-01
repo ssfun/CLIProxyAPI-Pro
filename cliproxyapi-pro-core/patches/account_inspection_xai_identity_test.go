@@ -1,10 +1,14 @@
 package management
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/embeddedusage"
+	upstreamexecutor "github.com/router-for-me/CLIProxyAPI/v6/internal/runtime/executor"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
 
@@ -290,6 +295,113 @@ func TestXAIAPIKeyQuotaCacheIdentityHTTPAndSQLite(t *testing.T) {
 				t.Fatalf("credential binding lost: %+v", entries)
 			}
 			t.Logf("shape=%s fingerprint=%s PUT=%d data=%s", tc.name, fingerprint, rec.Code, entries[0].Data)
+		})
+	}
+}
+
+func TestXAICredentialListReportsExecutorRoute(t *testing.T) {
+	cfg := &config.Config{AuthDir: t.TempDir()}
+	manager := coreauth.NewManager(nil, nil, nil)
+	live := NewHandlerWithoutConfigFilePath(cfg, manager)
+	disk := NewHandlerWithoutConfigFilePath(cfg, nil)
+	for _, tc := range []struct {
+		name, raw, kind, attr string
+		live, disk            bool
+	}{
+		{"oauth", `{"type":"xai"}`, "oauth", "", false, false},
+		{"api", `{"type":"xai","using_api":"true"}`, "oauth", "", true, true},
+		{"overridden", `{"type":"xai","using_api":true}`, "oauth", "false", false, true},
+		{"config-key", `{"type":"xai","using_api":42}`, "api_key", "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := tc.name + ".json"
+			path := filepath.Join(cfg.AuthDir, id)
+			if err := os.WriteFile(path, []byte(tc.raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var meta map[string]any
+			if err := json.Unmarshal([]byte(tc.raw), &meta); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := manager.Register(coreauth.WithSkipPersist(t.Context()), &coreauth.Auth{ID: id, FileName: id, Provider: "xai", Metadata: meta, Attributes: map[string]string{"auth_kind": tc.kind, "using_api": tc.attr, "path": path}}); err != nil {
+				t.Fatal(err)
+			}
+			for _, check := range []struct {
+				h        *Handler
+				v8, want bool
+			}{{live, true, tc.live}, {disk, true, tc.disk}, {live, false, false}, {disk, false, false}} {
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Set(ConfigV8ContextKey, check.v8)
+				c.Request = httptest.NewRequest(http.MethodGet, "/credentials?name="+id, nil)
+				check.h.ListAuthFiles(c)
+				var body struct{ Files []map[string]any }
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != 200 || len(body.Files) != 1 {
+					t.Fatalf("list: status=%d rows=%v err=%v", rec.Code, body, err)
+				}
+				route, ok := body.Files[0]["using_api"].(bool)
+				if ok != check.v8 || route != check.want {
+					t.Fatalf("v8=%t live=%t using_api=%v, want present=%t value=%t", check.v8, check.h == live, body.Files[0]["using_api"], check.v8, check.want)
+				}
+			}
+		})
+	}
+}
+
+type xaiQuotaProbeTransport func(*http.Request) (*http.Response, error)
+
+func (f xaiQuotaProbeTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestXAIInspectionAndManualProbeUseFinalOrigin(t *testing.T) {
+	ctx := startProQuotaTestService(t)
+	cfg := &config.Config{AuthDir: t.TempDir()}
+	manager := coreauth.NewManager(nil, nil, nil)
+	manager.RegisterExecutor(upstreamexecutor.NewXAIExecutor(cfg))
+	h := NewHandlerWithoutConfigFilePath(cfg, manager)
+	scheduler := &accountInspectionScheduler{h: h}
+	const cli = "https://cli-chat-proxy.grok.com/v1/responses"
+	for _, tc := range []struct {
+		name, base, redirect string
+		want                 bool
+	}{
+		{name: "cli", want: true}, {name: "redirect", redirect: "https://api.x.ai/v1/responses"}, {name: "custom", base: "https://gateway.test/v1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			auth, err := manager.Register(coreauth.WithSkipPersist(ctx), &coreauth.Auth{ID: tc.name + ".json", FileName: tc.name + ".json", Provider: "xai", Attributes: map[string]string{"auth_kind": "oauth", "base_url": tc.base}, Metadata: map[string]any{"sub": tc.name, "access_token": "fixture"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rt := xaiQuotaProbeTransport(func(req *http.Request) (*http.Response, error) {
+				status, body := 200, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+				header := http.Header{"X-Ratelimit-Limit-Tokens": {"100"}, "X-Ratelimit-Remaining-Tokens": {"65"}}
+				if tc.redirect != "" && req.URL.String() == cli {
+					status = http.StatusTemporaryRedirect
+					header.Set("Location", tc.redirect)
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: header}, nil
+			})
+			callCtx := context.WithValue(ctx, "cliproxy.roundtripper", rt)
+			probe := scheduler.runXAIResponsesProbe(callCtx, accountFromAuth(auth), accountInspectionSettings{Timeout: 3000}, "grok-free", false)
+			if probe.err != nil || probe.resp.StatusCode != 200 || (probe.freeQuota != nil) != tc.want {
+				t.Fatalf("inspection=%+v", probe)
+			}
+			_, found, err := embeddedusage.GetXAIQuotaState(ctx, auth.FileName)
+			if err != nil || found != tc.want {
+				t.Fatalf("SQLite found=%v err=%v", found, err)
+			}
+			data, _ := json.Marshal(map[string]any{"auth_index": auth.Index, "method": "POST", "url": cli, "useExecutor": true})
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Set(ConfigV8ContextKey, true)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v8/management/requests/api-call", strings.NewReader(string(data))).WithContext(callCtx)
+			h.APICall(c)
+			var reply struct {
+				Status int   `json:"status_code"`
+				CLI    *bool `json:"xai_cli_quota_source"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil || rec.Code != 200 || reply.Status != 200 || reply.CLI == nil || *reply.CLI != tc.want {
+				t.Fatalf("manual probe: %s err=%v", rec.Body, err)
+			}
 		})
 	}
 }

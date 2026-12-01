@@ -287,7 +287,12 @@ describe('xAI free quota forced refresh', () => {
     });
   });
 
-  test('routes using_api accounts directly to upstream paid health', async () => {
+  test.each([
+    { using_api: true, metadata: { using_api: false } },
+    { usingApi: 'YES' },
+    { raw: { credential: { using_api: 'on' } } },
+    { attributes: { usingApi: 1 } },
+  ])('routes official credentials directly to paid health (%j)', async (route) => {
     apiCallApi.request = async (payload) => {
       requests.push(payload);
       if (payload.url === XAI_API_ME_URL) return result(200, { user_id: 'official-user' });
@@ -296,7 +301,7 @@ describe('xAI free quota forced refresh', () => {
     };
 
     const summary = await PRO_XAI_CONFIG.fetchQuota(
-      { name: 'official.json', type: 'xai', auth_index: 'xai:official', using_api: true },
+      { name: 'official.json', type: 'xai', auth_index: 'xai:official', ...route },
       t
     );
 
@@ -311,6 +316,26 @@ describe('xAI free quota forced refresh', () => {
       healthStatus: 'chat-ok',
       userId: 'official-user',
     });
+  });
+
+  test('honors the effective CLI route when a legacy nested paid-pool hint disagrees', async () => {
+    installFreeBillingMock(result(200, {}, {
+      'x-ratelimit-limit-tokens': ['100'], 'x-ratelimit-remaining-tokens': ['60'],
+    }));
+    const summary = await PRO_XAI_CONFIG.fetchQuota({
+      name: 'mixed.json', auth_index: 'mixed', using_api: false, prefix: 'paid',
+      metadata: { oauth: { usingApi: 'yes' } },
+    }, t);
+    expect(summary.freeQuota?.remainingTokens).toBe(60);
+    expect(requests.some(({ url }) => url === XAI_API_ME_URL)).toBe(false);
+  });
+
+  test('discards a manual quota probe redirected away from CLI', async () => {
+    installFreeBillingMock({
+      ...result(200, {}, { 'x-ratelimit-limit-tokens': ['100'], 'x-ratelimit-remaining-tokens': ['60'] }),
+      xaiCliQuotaSource: false,
+    });
+    await expect(PRO_XAI_CONFIG.fetchQuota({name: 'free.json', auth_index: 'free'}, t)).rejects.toThrow();
   });
 
   test('prefers the server-derived JWT plan over zero monthly billing', async () => {

@@ -22,19 +22,17 @@ func XAIChatBaseURL(auth *cliproxyauth.Auth) string {
 func XAIChatRequestHeaders(auth *cliproxyauth.Auth, token string, stream bool) http.Header {
 	req := &http.Request{Header: make(http.Header)}
 	applyXAIChatHeaders(req, auth, token, stream, "")
-	return req.Header.Clone()
+	return req.Header
 }
 
 // applyProXAIHTTPRequestIdentity normalizes executor-backed management calls
 // to the same CLI identity used by normal upstream xAI chat execution.
 func applyProXAIHTTPRequestIdentity(req *http.Request, auth *cliproxyauth.Auth) {
-	if req == nil || req.URL == nil || xaiUsingAPI(auth) {
+	if req == nil || !shouldObserveXAIQuota(auth) || xaiResponseOrigin(req.URL) != xaiCLIOrigin {
 		return
 	}
-	if req.URL.Scheme != "https" || req.URL.Hostname() != "cli-chat-proxy.grok.com" {
-		return
+	headers := XAIChatRequestHeaders(auth, "", false)
+	for _, name := range []string{xaiTokenAuthHeader, xaiClientVersionHeader, "User-Agent", xaiClientIdentifierHeader, xaiAuthenticateResponseHeader} {
+		req.Header.Set(name, headers.Get(name))
 	}
-	req.Header.Set(xaiTokenAuthHeader, xaiTokenAuthValue)
-	req.Header.Set(xaiClientVersionHeader, xaiClientVersionValue)
-	req.Header.Set("User-Agent", "xai-grok-workspace/"+xaiClientVersionValue)
 }

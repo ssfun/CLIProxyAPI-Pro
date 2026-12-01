@@ -1,7 +1,6 @@
 import type { XaiBillingSummary, XaiFreeQuotaSummary } from '@/types';
+import { XAI_SUPERGROK_LIMIT_CENTS, XAI_SUPERGROK_HEAVY_LIMIT_CENTS } from '@/features/quota/cardTier';
 
-export const XAI_SUPERGROK_LIMIT_CENTS = 15_000;
-export const XAI_SUPERGROK_HEAVY_LIMIT_CENTS = 150_000;
 export const XAI_FREE_QUOTA_PROBE_URL = 'https://cli-chat-proxy.grok.com/v1/responses';
 
 export type XaiNormalizedPlanType =

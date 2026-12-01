@@ -22,6 +22,7 @@ type accountInspectionHTTPResult struct {
 	StatusCode int
 	Body       string
 	Header     http.Header
+	cliQuota   bool
 }
 
 func (r accountInspectionHTTPResult) probeResponse() proinspection.ProbeResponse {
@@ -249,7 +250,12 @@ func (s *accountInspectionScheduler) apiCall(ctx context.Context, auth *coreauth
 		}
 		defer resp.Body.Close()
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
-		return accountInspectionHTTPResult{StatusCode: resp.StatusCode, Body: string(raw), Header: resp.Header.Clone()}, nil
+		return accountInspectionHTTPResult{
+			StatusCode: resp.StatusCode,
+			Body:       string(raw),
+			Header:     resp.Header.Clone(),
+			cliQuota:   upstreamexecutor.XAIResponseUsesCLIQuota(auth, resp, raw),
+		}, nil
 	}
 	client := &http.Client{Timeout: time.Duration(timeoutMS) * time.Millisecond, Transport: s.h.apiCallTransport(auth)}
 	requestStartedAt := time.Now()
@@ -884,7 +890,7 @@ func (s *accountInspectionScheduler) runXAIResponsesProbe(ctx context.Context, a
 	var freeQuota map[string]any
 	task := func() (accountInspectionHTTPResult, error) {
 		result, requestErr := s.apiCall(ctx, account.Auth, http.MethodPost, xaiResponsesURL(account.Auth), xaiDeepProbeHeaders(account.Auth), proinspection.BuildXAIDeepProbeBody(model), settings.Timeout)
-		if !xaiInspectionUsingAPI(account.Auth) {
+		if result.cliQuota {
 			if observed := observeAccountXAIQuota(ctx, account, model, result); observed != nil {
 				freeQuota = observed
 			}

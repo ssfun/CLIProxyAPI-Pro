@@ -884,6 +884,14 @@ def patch_confirmation_queue(target: Path) -> None:
         text = text.replace(helper_marker, helper + helper_marker, 1)
         write(store_path, text)
 
+    if 'clearSession: () =>' in read(store_path):
+        replace_once(
+            store_path,
+            "      confirmation: { isOpen: false, isLoading: false, options: null },\n",
+            "      confirmation: { id: '', isOpen: false, isLoading: false, options: null },\n"
+            "      confirmationQueue: [],\n",
+        )
+
     modal_path = target / 'src/components/common/ConfirmationModal.tsx'
     text = read(modal_path)
     if 'const submittingRef = useRef(false);' not in text:
@@ -1187,6 +1195,18 @@ def patch_api_client_connection_isolation(target: Path) -> None:
 
 def patch_api_client_management_namespace(target: Path) -> None:
     path = target / 'src/services/api/client.ts'
+    if '{ synchronous: true }' in read(path):
+        replace_once(
+            path,
+            '      return await this.instance.request<T>({ ...config, signal });\n',
+            '      const revision = (config as AxiosRequestConfig & { managementConnectionRevision?: number }).managementConnectionRevision;\n'
+            '      if (revision !== undefined) {\n'
+            '        // Give queued Pro writes a cancellation point before native synchronous dispatch.\n'
+            '        await Promise.resolve();\n'
+            '        if (revision !== this.connectionRevision) throw this.staleConnectionError();\n'
+            '      }\n'
+            '      return await this.instance.request<T>({ ...config, signal });\n',
+        )
     insert_once(
         path,
         "import { computeApiUrl } from '@/utils/connection';\n",
@@ -1332,7 +1352,7 @@ def patch_api_call_executor_contract(target: Path) -> None:
     replace_once(
         path,
         "export interface ApiCallResult<T = unknown> {\n  statusCode: number;\n",
-        "export interface ApiCallResult<T = unknown> {\n  statusCode: number;\n  hasStatusCode: boolean;\n",
+        "export interface ApiCallResult<T = unknown> {\n  statusCode: number;\n  hasStatusCode: boolean;\n  xaiCliQuotaSource?: boolean;\n",
     )
     replace_once(
         path,
@@ -1349,7 +1369,7 @@ def patch_api_call_executor_contract(target: Path) -> None:
     replace_once(
         path,
         "    return {\n      statusCode,\n      header,\n",
-        "    return {\n      statusCode,\n      hasStatusCode,\n      header,\n",
+        "    return {\n      statusCode,\n      hasStatusCode,\n      ...(typeof response?.xai_cli_quota_source === 'boolean' && { xaiCliQuotaSource: response.xai_cli_quota_source }),\n      header,\n",
     )
 
 
@@ -1591,29 +1611,31 @@ def patch_auth_file_connection_test(target: Path) -> None:
 def patch_management_models(target: Path) -> None:
     for relative in ('src/pages/SystemPage.tsx', 'src/features/dashboard/hooks/useDashboardOverview.ts'):
         path = target / relative
-        replace_once(path,
-                     "import { useApiKeysForModels } from '@/hooks/useApiKeysForModels';\n",
+        source = read(path)
+        hook = 'useApiKeyForModels' if 'useApiKeyForModels }' in source else 'useApiKeysForModels'
+        replace_once(path, f"import {{ {hook} }} from '@/hooks/useApiKeysForModels';\n",
                      "import { useManagementModelsStore } from '@/pro/system/useManagementModelsStore';\n")
         source = read(path)
         source = source.replace('  useModelsStore,\n', '').replace(', useModelsStore }', ' }')
         source = source.replace('useModelsStore((state)', 'useManagementModelsStore((state)')
-        source = source.replace('  const resolveApiKeysForModels = useApiKeysForModels();\n', '')
+        for line in (
+            '  const resolveApiKeysForModels = useApiKeysForModels();\n',
+            '  const resolveApiKey = useApiKeyForModels();\n',
+            '      const apiKeys = await resolveApiKeysForModels({ force: forceRefresh });\n',
+            '      const apiKeys = await resolveApiKeysForModels();\n',
+            '      const primaryKey = apiKeys[0];\n',
+        ):
+            source = source.replace(line, '')
+        for old in ('primaryKey', 'resolveApiKey'):
+            source = source.replace(f'fetchModelsFromStore(auth.apiBase, {old}, forceRefresh)',
+                                    'fetchModelsFromStore(auth.apiBase, forceRefresh)')
+        for old in ('apiKeys[0]', 'resolveApiKey'):
+            source = source.replace(f'fetchModelsFromStore(apiBase, {old})', 'fetchModelsFromStore(apiBase)')
+        for old in ('resolveApiKeysForModels', 'resolveApiKey'):
+            source = source.replace(f'apiBase, {old}, fetchModelsFromStore', 'apiBase, fetchModelsFromStore')
+        if 'resolveApiKey' in source:
+            raise RuntimeError(f'Unexpected API-key model lookup in {path}')
         write(path, source)
-    source = read(target / 'src/pages/SystemPage.tsx')
-    source = source.replace('      const apiKeys = await resolveApiKeysForModels({ force: forceRefresh });\n      const primaryKey = apiKeys[0];\n', '')
-    source = source.replace('      const apiKeys = await resolveApiKeysForModels({ force: forceRefresh });\n', '')
-    source = source.replace('      const primaryKey = apiKeys[0];\n', '')
-    source = source.replace(
-        '      const apiKeys = await resolveApiKeysForModels({ force: forceRefresh });\n      const primaryKey = apiKeys[0];\n      const list = await fetchModelsFromStore(auth.apiBase, primaryKey, forceRefresh);',
-        '      const list = await fetchModelsFromStore(auth.apiBase, forceRefresh);',
-    )
-    source = source.replace('fetchModelsFromStore(auth.apiBase, primaryKey, forceRefresh)', 'fetchModelsFromStore(auth.apiBase, forceRefresh)')
-    write(target / 'src/pages/SystemPage.tsx', source)
-    replace_once(target / 'src/features/dashboard/hooks/useDashboardOverview.ts',
-                 '      const apiKeys = await resolveApiKeysForModels();\n      await fetchModelsFromStore(apiBase, apiKeys[0]);',
-                 '      await fetchModelsFromStore(apiBase);')
-    path = target / 'src/features/dashboard/hooks/useDashboardOverview.ts'
-    write(path, read(path).replace('apiBase, resolveApiKeysForModels, fetchModelsFromStore', 'apiBase, fetchModelsFromStore'))
     path = target / 'src/stores/useAuthStore.ts'
     insert_once(path, "import { useModelsStore } from './useModelsStore';\n",
                 "import { useModelsStore } from './useModelsStore';\nimport { useManagementModelsStore } from '@/pro/system/useManagementModelsStore';\n",
@@ -1878,27 +1900,6 @@ def patch_quota_provider_model_latest(target: Path) -> None:
     replace_once(types_path, '  codexQuota: Record<string, CodexQuotaState>;\n', '  codexQuota: Record<string, CodexQuotaState>;\n  geminiCliQuota: Record<string, GeminiCliQuotaState>;\n')
     replace_once(types_path, '  setCodexQuota: (updater: QuotaUpdater<Record<string, CodexQuotaState>>) => void;\n', '  setCodexQuota: (updater: QuotaUpdater<Record<string, CodexQuotaState>>) => void;\n  setGeminiCliQuota: (updater: QuotaUpdater<Record<string, GeminiCliQuotaState>>) => void;\n')
 
-    xai_paid_path = target / 'src/utils/quota/xaiPaid.ts'
-    replace_once(
-        xai_paid_path,
-        '''export const isPaidXaiAuthFile = (file: AuthFileItem | Record<string, unknown>): boolean => {
-  const records = collectAuthRecords(file);
-  const usesOfficialApi = records.some((record) =>
-    isTruthyValue(record.using_api ?? record.usingApi)
-  );
-  const prefixes = readStrings(records, ['prefix']);
-''',
-        '''export const isXaiUsingOfficialAPI = (file: AuthFileItem | Record<string, unknown>): boolean =>
-  collectAuthRecords(file).some((record) =>
-    isTruthyValue(record.using_api ?? record.usingApi)
-  );
-
-export const isPaidXaiAuthFile = (file: AuthFileItem | Record<string, unknown>): boolean => {
-  const records = collectAuthRecords(file);
-  const usesOfficialApi = isXaiUsingOfficialAPI(file);
-  const prefixes = readStrings(records, ['prefix']);
-''',
-    )
     xai_data_path = target / 'src/features/quota/providers/xai/data.ts'
     replace_once(
         xai_data_path,
@@ -2191,6 +2192,39 @@ def patch_auth_files_page_search_latest(target: Path) -> None:
         '  }, [loadFiles, loadExcluded, loadModelAlias]);',
         '  }, [ensureQuotaFresh, loadFiles, loadExcluded, loadModelAlias]);',
     )
+    if 'getAuthFileListResults(' in read(path):
+        # v1.29.3 owns provider filtering, native sort and selectable names.
+        replace_once(
+            path,
+            "import { getAuthFileListResults } from '@/features/authFiles/logic';",
+            "import { buildWildcardSearch, getAuthFileListResults, matchesAuthFileSearch } from '@/features/authFiles/logic';",
+        )
+        replace_once(
+            path,
+            """  const { sorted, selectableNames } = useMemo(
+    () =>
+      getAuthFileListResults(
+        filesMatchingStatusFilters,
+        normalizedFilter,
+        normalizedSearch,
+        sortMode
+      ),
+    [filesMatchingStatusFilters, normalizedFilter, normalizedSearch, sortMode]
+  );""",
+            """  const { sorted, selectableNames } = useMemo(() => {
+    const wildcard = buildWildcardSearch(normalizedSearch);
+    const matches = normalizedSearch
+      ? filesMatchingStatusFilters.filter((file) =>
+          matchesAuthFileSearch(file, normalizedSearch, wildcard) || matchesQuotaMetadata(file)
+        )
+      : filesMatchingStatusFilters;
+    const customSort = effectiveSortMode === 'plan' || effectiveSortMode === 'quota';
+    return getAuthFileListResults(
+      customSort ? sortFilesWithQuota(matches) : matches, normalizedFilter, '', effectiveSortMode
+    );
+  }, [filesMatchingStatusFilters, normalizedFilter, normalizedSearch, effectiveSortMode, matchesQuotaMetadata, sortFilesWithQuota]);""",
+        )
+        return
     replace_once(
         path,
         '        return matchType && matchesAuthFileSearch(item, normalizedSearch, wildcardSearch);',
@@ -2207,11 +2241,12 @@ def patch_auth_files_page_sorting_latest(target: Path) -> None:
     page_path = target / 'src/features/authFiles/AuthFilesPage.tsx'
     ui_state_path = target / 'src/features/authFiles/uiState.ts'
     replace_once(ui_state_path, "export const AUTH_FILES_SORT_MODES = ['default', 'az', 'priority'] as const;", "export const AUTH_FILES_SORT_MODES = ['default', 'az', 'priority', 'plan', 'quota'] as const;")
-    remove_once(
-        page_path,
-        "  sortAuthFiles,\n",
-        'sortFilesWithQuota(filtered)',
-    )
+    if 'getAuthFileListResults(' not in read(page_path):
+        remove_once(
+            page_path,
+            "  sortAuthFiles,\n",
+            'sortFilesWithQuota(filtered)',
+        )
     replace_once(
         page_path,
         "  const sortOptions = useMemo(\n"
@@ -2224,11 +2259,12 @@ def patch_auth_files_page_sorting_latest(target: Path) -> None:
         "  );\n",
         "  const sortOptions = quotaSortOptions;\n",
     )
-    replace_once(
-        page_path,
-        '  const sorted = useMemo(() => sortAuthFiles(filtered, sortMode), [filtered, sortMode]);\n',
-        '  const sorted = useMemo(() => sortFilesWithQuota(filtered), [filtered, sortFilesWithQuota]);\n',
-    )
+    if 'getAuthFileListResults(' not in read(page_path):
+        replace_once(
+            page_path,
+            '  const sorted = useMemo(() => sortAuthFiles(filtered, sortMode), [filtered, sortMode]);\n',
+            '  const sorted = useMemo(() => sortFilesWithQuota(filtered), [filtered, sortFilesWithQuota]);\n',
+        )
     replace_once(page_path, '          sortMode={sortMode}\n', '          sortMode={effectiveSortMode}\n')
 
 

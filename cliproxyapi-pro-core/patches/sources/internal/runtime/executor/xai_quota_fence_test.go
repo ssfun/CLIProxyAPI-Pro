@@ -39,7 +39,7 @@ func TestXAIQuotaLateHTTPResponseFence(t *testing.T) {
 			}
 			observerCtx := withXAIQuotaObserver(ctx, old, "grok-free")
 			arrived, release := make(chan struct{}), make(chan struct{})
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				close(arrived)
 				<-release
 				w.Header().Set("X-Ratelimit-Limit-Tokens", "100")
@@ -49,8 +49,8 @@ func TestXAIQuotaLateHTTPResponseFence(t *testing.T) {
 			defer server.Close()
 			done := make(chan error, 1)
 			go func() {
-				req, _ := http.NewRequestWithContext(observerCtx, http.MethodGet, server.URL, nil)
-				response, err := server.Client().Do(req)
+				req, _ := http.NewRequestWithContext(observerCtx, http.MethodGet, xaiChatBaseURL(old)+"/responses", nil)
+				response, err := xaiQuotaLoopbackClient(observerCtx, server).Do(req)
 				if err == nil {
 					response.Body.Close()
 					requestmeta.ObserveUpstreamResponse(observerCtx, response.StatusCode, response.Header, nil)
