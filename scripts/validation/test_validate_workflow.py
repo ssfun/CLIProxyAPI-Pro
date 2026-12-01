@@ -19,8 +19,8 @@ class ValidateWorkflowTests(unittest.TestCase):
     def test_validate_routes_cumulative_changes_and_records_state(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
         self.assertIn("fetch-depth: 0", workflow)
-        self.assertIn("validation_checkpoint.py route", workflow)
-        self.assertIn("validation_checkpoint.py record", workflow)
+        self.assertIn('${BASE_SHA}...${HEAD_SHA}', workflow)
+        self.assertIn('${previous_head_sha}..${HEAD_SHA}', workflow)
         self.assertIn("validation-summary:", workflow)
         self.assertIn("record-validation-state:", workflow)
         self.assertIn("name: validation-state", workflow)
