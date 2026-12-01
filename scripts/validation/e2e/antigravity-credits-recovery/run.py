@@ -23,6 +23,9 @@ NATIVE_HOME = (
 )
 NATIVE_AUTH = 'func ClearAntigravityCreditsUnavailableHintForAuthChecked(auth *Auth, clearFresh bool) bool {'
 TOP_UP = 'TestAntigravityManagerExecuteAndStream_ToppedUpCreditsRecoverDuringQuotaCooldown'
+TOP_UP_COOLDOWN = 'TestAntigravityManagerExecuteAndStream_ToppedUpCreditsDoNotBypassQuotaCooldown'
+EXPIRED_HINT_RECOVERY = 'TestMaybeRefreshAntigravityCreditsHint_RefreshesExpiredHintAndRecoversCredits'
+SWITCHED_VARIANT_RECOVERY = 'TestAntigravityManagerCreditsFallback_SwitchedVariantRecoversDespiteSourceModelCooldown_Issue8182'
 LEGACY_TESTS = {'TestProCreditsRecoveryPublicationOrdering', TOP_UP}
 NATIVE_TEST_SOURCES = {
     EXECUTOR + '/antigravity_executor_credits_test.go': {
@@ -59,27 +62,52 @@ NATIVE_SUBTESTS = {
     ),
     TOP_UP: ('execute', 'execute_stream'),
 }
+NATIVE_V819_TEST_SOURCES = {
+    **NATIVE_TEST_SOURCES,
+    EXECUTOR + '/antigravity_executor_credits_test.go': (
+        NATIVE_TEST_SOURCES[EXECUTOR + '/antigravity_executor_credits_test.go'] - {TOP_UP}
+    ) | {TOP_UP_COOLDOWN, EXPIRED_HINT_RECOVERY},
+    EXECUTOR + '/antigravity_executor_issue8182_test.go': {SWITCHED_VARIANT_RECOVERY},
+}
+NATIVE_V819_SUBTESTS = {
+    **{parent: children for parent, children in NATIVE_SUBTESTS.items() if parent != TOP_UP},
+    TOP_UP_COOLDOWN: ('execute', 'execute_stream'),
+    SWITCHED_VARIANT_RECOVERY: ('execute', 'stream'),
+}
 
 
 def checked_native_sources(src, code):
-    """Recognize the atomic layout and require its behavioral tests to exist."""
+    """Recognize either known native behavior and require its complete test set."""
     if code.count(NATIVE_CLEAR) != 1 or code.count(NATIVE_HOME) != 1:
         raise SystemExit('unsupported or partial native credits recovery layout')
-    paths = {AUTH + '/antigravity_credits.go', *NATIVE_TEST_SOURCES}
     sources = {}
-    for relative in sorted(paths):
+
+    def read_source(relative):
         path = src / relative
         if not path.is_file():
             raise SystemExit('incomplete native credits recovery layout: missing ' + relative)
         sources[relative] = path.read_text()
+        return sources[relative]
+
+    credits_tests = read_source(EXECUTOR + '/antigravity_executor_credits_test.go')
+    top_up_layout = tuple(credits_tests.count('func ' + name + '(t *testing.T) {')
+                          for name in (TOP_UP, TOP_UP_COOLDOWN))
+    if top_up_layout == (1, 0):
+        behavior, test_sources, subtests = 'v8.1.8', NATIVE_TEST_SOURCES, NATIVE_SUBTESTS
+    elif top_up_layout == (0, 1):
+        behavior, test_sources, subtests = 'v8.1.9', NATIVE_V819_TEST_SOURCES, NATIVE_V819_SUBTESTS
+    else:
+        raise SystemExit('unsupported or ambiguous native credits recovery coverage: top-up behavior')
+    for relative in sorted({AUTH + '/antigravity_credits.go', *test_sources} - sources.keys()):
+        read_source(relative)
     if sources[AUTH + '/antigravity_credits.go'].count(NATIVE_AUTH) != 1:
         raise SystemExit('incomplete native credits recovery layout: missing atomic hint helper')
-    for relative, tests in NATIVE_TEST_SOURCES.items():
+    for relative, tests in test_sources.items():
         for name in sorted(tests):
             declaration = 'func ' + name + '(t *testing.T) {'
             if sources[relative].count(declaration) != 1:
                 raise SystemExit('incomplete native credits recovery coverage: ' + name)
-    return sources
+    return sources, behavior, test_sources, subtests
 
 
 def main():
@@ -97,6 +125,7 @@ def main():
     original = src / relative
     code = original.read_text()
     sources = {relative: code}
+    native_behavior = None
     native_marker = 'ClearAntigravityCreditsUnavailableHintForAuthChecked'
     if code.count(LEGACY_ANCHOR) == 1 and native_marker not in code:
         mode = 'legacy-overlay'
@@ -105,11 +134,12 @@ def main():
         packages = ['./' + EXECUTOR]
     elif LEGACY_ANCHOR not in code and native_marker in code:
         mode = 'native-atomic'
-        sources.update(checked_native_sources(src, code))
-        top_level = set().union(*NATIVE_TEST_SOURCES.values())
+        native_sources, native_behavior, test_sources, subtests = checked_native_sources(src, code)
+        sources.update(native_sources)
+        top_level = set().union(*test_sources.values())
         required = top_level | {
             parent + '/' + child
-            for parent, children in NATIVE_SUBTESTS.items() for child in children
+            for parent, children in subtests.items() for child in children
         }
         packages = ['./' + EXECUTOR, './' + AUTH]
     else:
@@ -165,7 +195,7 @@ def main():
     exit_code = result.returncode or (1 if failures or missing or skipped else 0)
     summary = {
         'exit_code': exit_code, 'process_exit_code': result.returncode,
-        'validation_mode': mode, 'source': str(src),
+        'validation_mode': mode, 'native_behavior': native_behavior, 'source': str(src),
         'source_sha256': hashlib.sha256(code.encode()).hexdigest(),
         'validated_sources_sha256': {path: hashlib.sha256(text.encode()).hexdigest() for path, text in sorted(sources.items())},
         'fixture_sha256': hashlib.sha256(fixture.read_bytes()).hexdigest() if mode == 'legacy-overlay' else None,

@@ -1,4 +1,4 @@
-# Reviewed against Core v8.1.8 / dbe641f286a489ecb39e3c041c554371e6add864.
+# Reviewed against Core v8.1.9 / bdf40d5214b32a449547cca11cd53a1361ede83d.
 cmd/server/main.go
 config.example.yaml
 go.mod

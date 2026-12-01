@@ -291,6 +291,7 @@ new_customization_paths = (
     'internal/pluginhost/gemini_cli_storage_compat.go',
     'internal/pluginhost/gemini_cli_storage_compat_test.go',
 	'internal/pluginhost/plugin_executor_usage_test.go',
+	'internal/pluginhost/plugin_executor_delivery_usage_test.go',
 	'internal/pluginhost/plugin_executor_usage.go',
 	'internal/pluginhost/pro_quota_provider.go',
 	'internal/pluginhost/pro_quota_provider_test.go',
@@ -325,6 +326,7 @@ new_customization_paths = (
 	'sdk/auth/filestore_identity_test.go',
 	'sdk/auth/filestore_identity.go',
 	'sdk/cliproxy/auth/conductor_speed_test.go',
+    'sdk/cliproxy/auth/conductor_route_attempt_pro_test.go',
 	'sdk/cliproxy/executor/speed.go',
 	'sdk/cliproxy/usage/speed.go',
 	'sdk/cliproxy/usage/speed_test.go',
@@ -4290,30 +4292,100 @@ for target in (
         f'\tcoreusage "{import_path("sdk/cliproxy/usage")}"\n',
     )
 
-replace_once(
-    auth_conductor_stream,
-    'attemptCtx, cancelAttempt = context.WithCancel(parent)',
-    'attemptCtx, cancelAttempt = context.WithCancel(coreusage.NextAttemptContext(parent))',
-)
+# Both native stream layouts create cancellable attempt contexts before the
+# initial call and two possible 401 retries. In v8.1.9 a route error still creates
+# that context, but never invokes the executor. Keep cancellation and refresh
+# callback setup intact while excluding that non-executed route from Pro counts.
+direct_stream_attempt = '''\t\tattemptCtx := startAttempt(execCtx)
+\t\tstartStream := time.Now()
+\t\tstreamResult, errStream := executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)
+\t\tsyncActiveAuth()
+'''
+guarded_stream_attempt = '''\t\tattemptCtx := startAttempt(execCtx)
+\t\tstartStream := time.Now()
+\t\tvar streamResult *cliproxyexecutor.StreamResult
+\t\terrStream := errIntercept
+\t\tif errStream == nil {
+\t\t\tstreamResult, errStream = executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)
+\t\t}
+\t\tsyncActiveAuth()
+'''
+stream_attempt_source = read(auth_conductor_stream)
+if (sum(stream_attempt_source.count(layout) for layout in (direct_stream_attempt, guarded_stream_attempt)) != 1
+        or stream_attempt_source.count('startAttempt(') != 3
+        or stream_attempt_source.count('executor.ExecuteStream(') != 3
+        or stream_attempt_source.count('\t\t\t\t\tattemptCtx = startAttempt(execCtx)\n') != 2
+        or stream_attempt_source.count('\t\t\t\t\tstreamResult, errStream = executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)\n') != 1
+        or stream_attempt_source.count('\t\t\t\t\tretryStream, retryErr := executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)\n') != 1):
+    raise SystemExit(f'unsupported stream attempt layout in {auth_conductor_stream}')
+stream_context_creation = '''\t\t\tvar attemptCtx context.Context
+\t\t\tattemptCtx, cancelAttempt = context.WithCancel(parent)
+\t\t\tattemptCtx = m.withExecutionAuthRefresh(attemptCtx, executionAuthRefreshOptions{
+'''
+if guarded_stream_attempt in stream_attempt_source:
+    tracked_stream_context = stream_context_creation.replace(
+        '\t\t\tattemptCtx, cancelAttempt =',
+        '\t\t\tif errIntercept == nil {\n'
+        '\t\t\t\tparent = coreusage.NextAttemptContext(parent)\n'
+        '\t\t\t}\n'
+        '\t\t\tattemptCtx, cancelAttempt =',
+    )
+    queue_go_source('sdk/cliproxy/auth/conductor_route_attempt_pro_test.go')
+else:
+    tracked_stream_context = stream_context_creation.replace(
+        'context.WithCancel(parent)', 'context.WithCancel(coreusage.NextAttemptContext(parent))',
+    )
+replace_all_exact(auth_conductor_stream, stream_context_creation, tracked_stream_context, expected_count=1)
+
+# v8.1.9 carries request-route errors through result accounting without calling
+# the executor. Count only a real invocation, preserving its guard and the
+# native active-auth synchronization used after in-execution credential refresh.
+for attempt_method in ('Execute', 'CountTokens'):
+    direct_attempt = (
+        '\t\t\tvar preRefreshExecErr error\n'
+        f'\t\t\tresp, errExec := executor.{attempt_method}(execCtx, auth, execReq, execOpts)\n'
+        '\t\t\tsyncActiveAuth()\n'
+    )
+    guarded_attempt = (
+        '\t\t\tvar preRefreshExecErr error\n'
+        '\t\t\tvar resp cliproxyexecutor.Response\n'
+        '\t\t\terrExec := errIntercept\n'
+        '\t\t\tif errExec == nil {\n'
+        f'\t\t\t\tresp, errExec = executor.{attempt_method}(execCtx, auth, execReq, execOpts)\n'
+        '\t\t\t}\n'
+        '\t\t\tsyncActiveAuth()\n'
+    )
+    attempt_layouts = (
+        (direct_attempt, direct_attempt.replace(
+            '\t\t\tresp, errExec :=',
+            '\t\t\texecCtx = coreusage.NextAttemptContext(execCtx)\n\t\t\tresp, errExec :=',
+        )),
+        (guarded_attempt, guarded_attempt.replace(
+            '\t\t\t\tresp, errExec =',
+            '\t\t\t\texecCtx = coreusage.NextAttemptContext(execCtx)\n\t\t\t\tresp, errExec =',
+        )),
+    )
+    attempt_source = read(auth_conductor)
+    unpatched_attempts = sum(attempt_source.count(old) for old, _ in attempt_layouts)
+    patched_attempts = sum(attempt_source.count(new) for _, new in attempt_layouts)
+    if unpatched_attempts == 0 and patched_attempts == 1:
+        continue
+    if unpatched_attempts != 1 or patched_attempts != 0:
+        raise SystemExit(
+            f'unsupported initial {attempt_method} attempt layout in {auth_conductor}: '
+            f'unpatched={unpatched_attempts}, patched={patched_attempts}'
+        )
+    old_attempt, new_attempt = next(
+        (old, new) for old, new in attempt_layouts if old in attempt_source
+    )
+    replace_once(auth_conductor, old_attempt, new_attempt)
 
 for target, old_call, new_call, marker in (
-    (
-        auth_conductor,
-        '\t\t\tresp, errExec := executor.Execute(execCtx, auth, execReq, execOpts)\n',
-        '\t\t\texecCtx = coreusage.NextAttemptContext(execCtx)\n\t\t\tresp, errExec := executor.Execute(execCtx, auth, execReq, execOpts)\n',
-        'execCtx = coreusage.NextAttemptContext(execCtx)\n\t\t\tresp, errExec := executor.Execute',
-    ),
     (
         auth_conductor,
         '\t\t\t\t\tresp, errExec = executor.Execute(execCtx, auth, execReq, execOpts)\n',
         '\t\t\t\t\texecCtx = coreusage.NextAttemptContext(execCtx)\n\t\t\t\t\tresp, errExec = executor.Execute(execCtx, auth, execReq, execOpts)\n',
         'execCtx = coreusage.NextAttemptContext(execCtx)\n\t\t\t\t\tresp, errExec = executor.Execute',
-    ),
-    (
-        auth_conductor,
-        '\t\t\tresp, errExec := executor.CountTokens(execCtx, auth, execReq, execOpts)\n',
-        '\t\t\texecCtx = coreusage.NextAttemptContext(execCtx)\n\t\t\tresp, errExec := executor.CountTokens(execCtx, auth, execReq, execOpts)\n',
-        'execCtx = coreusage.NextAttemptContext(execCtx)\n\t\t\tresp, errExec := executor.CountTokens',
     ),
     (
         auth_conductor,
@@ -5456,27 +5528,42 @@ replace_once(
     'reporter.PublishFailure(ctx, pluginExecutorEmptyStreamError{})',
 )
 
-replace_once(
-    ROOT / 'internal/pluginhost/adapters_executors.go',
-    '''\tvar streamUsage helps.StreamUsageBuffer
+plugin_stream_legacy_state = '''\tvar streamUsage helps.StreamUsageBuffer
 \tvar streamErr error
 \tvar publishOnce sync.Once
-''',
-    '''\tvar streamUsage helps.StreamUsageBuffer
+'''
+plugin_stream_delivery_state = '''\tvar (
+\t\tmu          sync.Mutex
+\t\tstreamUsage helps.StreamUsageBuffer
+\t\tstreamErr   error
+\t\tlineBuffer  []byte
+\t\tpublishOnce sync.Once
+\t)
+'''
+plugin_stream_layout_counts = (
+    read(plugin_executor_adapter).count(plugin_stream_legacy_state),
+    read(plugin_executor_adapter).count(plugin_stream_delivery_state),
+)
+if plugin_stream_layout_counts == (1, 0):
+    plugin_stream_waits_for_delivery = False
+    replace_once(
+        plugin_executor_adapter,
+        plugin_stream_legacy_state,
+        '''\tvar streamUsage helps.StreamUsageBuffer
 \tvar streamErr error
 \tvar sawPayload bool
 \tvar publishOnce sync.Once
 ''',
-    'var sawPayload bool',
-)
+        'var sawPayload bool',
+    )
 
-replace_once(
-    ROOT / 'internal/pluginhost/adapters_executors.go',
-    '''\t\t\tif !streamUsage.Publish(ctx, reporter) {
+    replace_once(
+        plugin_executor_adapter,
+        '''\t\t\tif !streamUsage.Publish(ctx, reporter) {
 \t\t\t\treporter.EnsurePublished(ctx)
 \t\t\t}
 ''',
-    '''\t\t\tif !sawPayload {
+        '''\t\t\tif !sawPayload {
 \t\t\t\treporter.PublishFailure(ctx, pluginExecutorEmptyStreamError{})
 \t\t\t\treturn
 \t\t\t}
@@ -5484,26 +5571,71 @@ replace_once(
 \t\t\t\treporter.EnsurePublished(ctx)
 \t\t\t}
 ''',
-    'if !sawPayload {\n\t\t\t\treporter.PublishFailure(ctx, pluginExecutorEmptyStreamError{})',
-)
+        'if !sawPayload {\n\t\t\t\treporter.PublishFailure(ctx, pluginExecutorEmptyStreamError{})',
+    )
 
-replace_once(
-    ROOT / 'internal/pluginhost/adapters_executors.go',
-    '''\t\t\t\tif len(chunk.Payload) > 0 {
+    replace_once(
+        plugin_executor_adapter,
+        '''\t\t\t\tif len(chunk.Payload) > 0 {
 \t\t\t\t\thelps.ObservePluginExecutorStreamTTFT(prepared.outputFormat.String(), reporter, chunk.Payload)
 ''',
-    '''\t\t\t\tif len(chunk.Payload) > 0 {
+        '''\t\t\t\tif len(chunk.Payload) > 0 {
 \t\t\t\t\tsawPayload = true
 \t\t\t\t\thelps.ObservePluginExecutorStreamTTFT(prepared.outputFormat.String(), reporter, chunk.Payload)
 ''',
-    'sawPayload = true\n\t\t\t\t\thelps.ObservePluginExecutorStreamTTFT',
-)
+        'sawPayload = true\n\t\t\t\t\thelps.ObservePluginExecutorStreamTTFT',
+    )
+elif plugin_stream_layout_counts == (0, 1):
+    plugin_stream_waits_for_delivery = True
+    replace_once(
+        plugin_executor_adapter,
+        plugin_stream_delivery_state,
+        plugin_stream_delivery_state.replace(
+            '\t\tstreamErr   error\n',
+            '\t\tstreamErr   error\n\t\tsawPayload  bool\n',
+        ),
+    )
+    # Preserve native delivery reconciliation and error precedence. Only an
+    # otherwise successful stream with no payload becomes a Pro empty-stream error.
+    replace_once(
+        plugin_executor_adapter,
+        '''\t\t\tmu.Lock()
+\t\t\tpublished := streamUsage.Publish(ctx, reporter)
+\t\t\tmu.Unlock()
+''',
+        '''\t\t\tmu.Lock()
+\t\t\tif !sawPayload {
+\t\t\t\tmu.Unlock()
+\t\t\t\treporter.PublishFailure(ctx, pluginExecutorEmptyStreamError{})
+\t\t\t\treturn
+\t\t\t}
+\t\t\tpublished := streamUsage.Publish(ctx, reporter)
+\t\t\tmu.Unlock()
+''',
+    )
+    replace_once(
+        plugin_executor_adapter,
+        '''\t\t\t\t\tmu.Lock()
+\t\t\t\t\tlineBuffer = append(lineBuffer, chunk.Payload...)
+''',
+        '''\t\t\t\t\tmu.Lock()
+\t\t\t\t\tsawPayload = true
+\t\t\t\t\tlineBuffer = append(lineBuffer, chunk.Payload...)
+''',
+    )
+else:
+    raise SystemExit(
+        f'expected one known plugin stream layout in {plugin_executor_adapter}, '
+        f'found legacy={plugin_stream_layout_counts[0]}, delivery={plugin_stream_layout_counts[1]}'
+    )
 
 queue_go_source('internal/pluginhost/gemini_cli_storage_compat.go')
 
 queue_go_source('internal/pluginhost/gemini_cli_storage_compat_test.go')
 
 queue_go_source('internal/pluginhost/plugin_executor_usage_test.go')
+if plugin_stream_waits_for_delivery:
+    queue_go_source('internal/pluginhost/plugin_executor_delivery_usage_test.go')
 
 queue_go_source('internal/client/codex/live/api_key_quota_relay_test.go')
 
@@ -6338,16 +6470,26 @@ replace_once(
 )
 replace_once(
     plugin_adapter,
-    '\tvar streamUsage helps.StreamUsageBuffer',
-    '\tmodelObserver := helps.NewStreamResponseModelObserver(reporter)\n\tvar streamUsage helps.StreamUsageBuffer',
+    '\tobservedIn := make(chan pluginapi.ExecutorStreamChunk)\n',
+    '\tmodelObserver := helps.NewStreamResponseModelObserver(reporter)\n\tobservedIn := make(chan pluginapi.ExecutorStreamChunk)\n',
     'modelObserver := helps.NewStreamResponseModelObserver(reporter)',
 )
-replace_once(
-    plugin_adapter,
-    '\t\tpublishOnce.Do(func() {',
-    '\t\tpublishOnce.Do(func() {\n\t\t\tmodelObserver.Finish()',
-    'modelObserver.Finish()',
-)
+if plugin_stream_waits_for_delivery:
+    # The observer has no internal lock. Share the native usage lock, and flush
+    # it for both immediate upstream failures and delivery-aware final outcomes.
+    replace_all_exact(
+        plugin_adapter,
+        '\t\tpublishOnce.Do(func() {\n\t\t\tmu.Lock()\n',
+        '\t\tpublishOnce.Do(func() {\n\t\t\tmu.Lock()\n\t\t\tmodelObserver.Finish()\n',
+        expected_count=2,
+    )
+else:
+    replace_once(
+        plugin_adapter,
+        '\t\tpublishOnce.Do(func() {',
+        '\t\tpublishOnce.Do(func() {\n\t\t\tmodelObserver.Finish()',
+        'modelObserver.Finish()',
+    )
 replace_once(
     plugin_adapter,
     '\t\t\t\t\tsawPayload = true',
@@ -7014,20 +7156,25 @@ replace_once(
 )
 # Keep upstream stale-result bookkeeping intact. The pin is checked while the
 # credential mutation gate and m.mu protect the original identity/restrictions.
+# v8.1.9 excludes alternate/downscoped tokens and terminal OAuth failures from
+# access-token rejection. Preserve that native expression in either layout.
+token_rejection_layouts = (
+    '\trejectsToken := !result.Success && (result.Error == nil || result.Error.Code != ErrorCodeForceCooldown) && !shouldSkipCredentialCooldown(result.Error) && (statusCodeFromResult(result.Error) == http.StatusUnauthorized || isUnauthorizedError(result.Error))\n',
+    '\trejectsToken := !result.Success && (result.Error == nil || (result.Error.Code != ErrorCodeForceCooldown && result.Error.Code != ErrorCodeAlternateTokenUnauthorized && result.Error.Code != ErrorCodeTerminalUnauthorized && result.Error.Code != antigravityTerminalOAuthGrantCode)) && !shouldSkipCredentialCooldown(result.Error) && (statusCodeFromResult(result.Error) == http.StatusUnauthorized || isUnauthorizedError(result.Error))\n',
+)
+auth_conductor_text = read(auth_conductor)
+if sum(auth_conductor_text.count(layout) for layout in token_rejection_layouts) != 1:
+    raise SystemExit(f'unsupported result token-rejection layout in {auth_conductor}')
+token_rejection_layout = next(layout for layout in token_rejection_layouts if layout in auth_conductor_text)
+pinned_mutation_anchor = token_rejection_layout + '''
+\treleaseMutation := m.lockAuthMutation(result.AuthID)
+\tdefer releaseMutation()
+\tm.mu.Lock()
+'''
 replace_once(
     auth_conductor,
-    '''\trejectsToken := !result.Success && (result.Error == nil || result.Error.Code != ErrorCodeForceCooldown) && !shouldSkipCredentialCooldown(result.Error) && (statusCodeFromResult(result.Error) == http.StatusUnauthorized || isUnauthorizedError(result.Error))
-
-\treleaseMutation := m.lockAuthMutation(result.AuthID)
-\tdefer releaseMutation()
-\tm.mu.Lock()
-''',
-    '''\trejectsToken := !result.Success && (result.Error == nil || result.Error.Code != ErrorCodeForceCooldown) && !shouldSkipCredentialCooldown(result.Error) && (statusCodeFromResult(result.Error) == http.StatusUnauthorized || isUnauthorizedError(result.Error))
-
-\treleaseMutation := m.lockAuthMutation(result.AuthID)
-\tdefer releaseMutation()
-\tm.mu.Lock()
-\tif !pinnedResultIdentityMatches(result, m.auths[result.AuthID]) {
+    pinned_mutation_anchor,
+    pinned_mutation_anchor + '''\tif !pinnedResultIdentityMatches(result, m.auths[result.AuthID]) {
 \t\tm.mu.Unlock()
 \t\t''' + mark_result_reject + '''
 \t}
@@ -7813,7 +7960,20 @@ antigravity_credits = ROOT / 'internal/runtime/executor/antigravity_executor_cre
 antigravity_credits_old = '''	defer unlock()
 	_, hadFailure := antigravityCreditsFailureByAuth.LoadAndDelete(key)
 	if hint, ok := cliproxyauth.GetAntigravityCreditsHintForAuth(auth); ok && hint.Known && !hint.Available {'''
-if antigravity_credits_old in read(antigravity_credits):
+legacy_credits_setter = '\t\t\tcliproxyauth.SetAntigravityCreditsHintForAuth(auth, cliproxyauth.AntigravityCreditsHint{})'
+native_credits_home = '''\tif client, homeMode, errClient := currentAntigravityKVClient(); homeMode {
+\t\tclearAntigravityCreditsFailureStateHomeKV(auth, client, errClient)
+\t\treturn
+\t}
+'''
+native_credits_recovery = '''\tif cliproxyauth.ClearAntigravityCreditsUnavailableHintForAuthChecked(auth, hadFailure) {
+\t\tantigravityCreditsBalanceByAuth.Delete(key)
+\t}
+'''
+credits_recovery_source = read(antigravity_credits)
+if (credits_recovery_source.count(antigravity_credits_old) == 1
+        and credits_recovery_source.count(legacy_credits_setter) == 1
+        and 'ClearAntigravityCreditsUnavailableHintForAuthChecked' not in credits_recovery_source):
     replace_once(
         antigravity_credits,
         antigravity_credits_old,
@@ -7822,15 +7982,46 @@ if antigravity_credits_old in read(antigravity_credits):
 	unlock()
 	if ok && hint.Known && !hint.Available {''',
     )
-antigravity_executor_credits = ROOT / 'internal/runtime/executor/antigravity_executor_credits.go'
-if '\t\t\tcliproxyauth.SetAntigravityCreditsHintForAuth(auth, cliproxyauth.AntigravityCreditsHint{})' in read(antigravity_executor_credits):
     replace_once(
-        antigravity_executor_credits,
-        '\t\t\tcliproxyauth.SetAntigravityCreditsHintForAuth(auth, cliproxyauth.AntigravityCreditsHint{})',
+        antigravity_credits,
+        legacy_credits_setter,
         '\t\t\tcliproxyauth.CompareAndSwapAntigravityCreditsHintForAuth(auth, hint, cliproxyauth.AntigravityCreditsHint{})',
     )
-queue_go_source('sdk/cliproxy/auth/antigravity_credits_recovery_pro.go')
-queue_go_source('sdk/cliproxy/auth/antigravity_credits_recovery_pro_test.go')
+    queue_go_source('sdk/cliproxy/auth/antigravity_credits_recovery_pro.go')
+    queue_go_source('sdk/cliproxy/auth/antigravity_credits_recovery_pro_test.go')
+elif (credits_recovery_source.count(native_credits_recovery) == 1
+      and credits_recovery_source.count(native_credits_home) == 1
+      and antigravity_credits_old not in credits_recovery_source
+      and legacy_credits_setter not in credits_recovery_source
+      and 'CompareAndSwapAntigravityCreditsHintForAuth' not in credits_recovery_source):
+    # v8.1.8 and v8.1.9 own atomic local/Home cleanup. Do not emit the unused
+    # legacy helper: v8.1.9 also replaced the private sync.Map cache it used.
+    native_credits_hint_clear = '''func ClearAntigravityCreditsUnavailableHintForAuthChecked(auth *Auth, clearFresh bool) bool {
+\tunlock, current := lockAntigravityCreditsHintScope(auth)
+\tif !current {
+\t\treturn false
+\t}
+\tdefer unlock()
+\tscope := AntigravityCreditsScope(auth)
+\thint, ok, err := getAntigravityCreditsHintRequired(context.Background(), auth.ID, scope)
+\tif err != nil || !ok || !hint.Known || hint.Available {
+\t\treturn false
+\t}
+\tif clearFresh || !IsAntigravityCreditsHintFresh(hint, time.Now()) {
+\t\treturn setAntigravityCreditsHint(auth.ID, AntigravityCreditsHint{}, scope)
+\t}
+\treturn false
+}
+'''
+    native_hint_layouts = (
+        native_credits_hint_clear,
+        native_credits_hint_clear.replace('time.Now()', 'antigravityCreditsNow()'),
+    )
+    credits_hint_source = read(ROOT / 'sdk/cliproxy/auth/antigravity_credits.go')
+    if sum(credits_hint_source.count(layout) for layout in native_hint_layouts) != 1:
+        raise SystemExit('unsupported native credits hint recovery layout')
+else:
+    raise SystemExit(f'unsupported credits recovery layout in {antigravity_credits}')
 
 # Upstream 8.1.4 can emit the initial tenant server_list before the
 # asynchronously populated server records are visible. The production
@@ -7940,6 +8131,7 @@ format_go_writes([
     'internal/pluginhost/adapters_executors.go',
 	'internal/pluginhost/plugin_executor_usage.go',
     'internal/pluginhost/plugin_executor_usage_test.go',
+    'internal/pluginhost/plugin_executor_delivery_usage_test.go',
     'internal/pluginstore/autoinstall.go',
     'internal/pluginstore/autoinstall_test.go',
     'internal/pluginstore/auth.go',
@@ -8110,6 +8302,7 @@ format_go_writes([
     'sdk/cliproxy/auth/conductor.go',
     'sdk/cliproxy/auth/conductor_execution.go',
     'sdk/cliproxy/auth/conductor_speed_test.go',
+    'sdk/cliproxy/auth/conductor_route_attempt_pro_test.go',
     'sdk/cliproxy/auth/codex_retry_after_headers_test.go',
 	'sdk/cliproxy/rtprovider.go',
 	'sdk/cliproxy/runtime_proxy_override_test.go',
