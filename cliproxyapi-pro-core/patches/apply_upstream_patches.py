@@ -3334,33 +3334,30 @@ func (h *BaseAPIHandler) validateAPIKeyPluginExecutor(ctx context.Context, plugi
     'func (h *BaseAPIHandler) validateAPIKeyPluginExecutor(',
 )
 add_go_import(handlers_execution_source, '"' + import_path('internal/interfaces') + '"\n', '\tapikeypolicy "' + import_path('internal/pro/apikeypolicy') + '"\n')
+# Keep the upstream route intact between model mapping and routed-model validation.
 replace_once(
     handlers_execution_source,
-    '''\toriginalRequestedModel := modelName
-\t// Speech-only models are reachable solely through the speech entry protocol.
-\texecOptions.AllowSpeechModel = isModelExecutionSpeechProtocol(entryProtocol)
+    '''\texecOptions.AllowSpeechModel = isModelExecutionSpeechProtocol(entryProtocol)
 \tvar routeDecision modelRouteDecision
-\tif !h.isHomeLocalExecutorModel(modelName) {
-\t\trouteDecision = h.applyModelRouter(ctx, entryProtocol, modelName, rawJSON, false, execOptions)
-\t}
 ''',
-    '''\toriginalRequestedModel := modelName
-\t// Speech-only models are reachable solely through the speech entry protocol.
-\texecOptions.AllowSpeechModel = isModelExecutionSpeechProtocol(entryProtocol)
-\tvar policyErr *interfaces.ErrorMessage\n\tctx, modelName, rawJSON, policyErr = applyAPIKeyModelPolicy(h, ctx, modelName, rawJSON)
+    '''\texecOptions.AllowSpeechModel = isModelExecutionSpeechProtocol(entryProtocol)
+\tvar policyErr *interfaces.ErrorMessage
+\tctx, modelName, rawJSON, policyErr = applyAPIKeyModelPolicy(h, ctx, modelName, rawJSON)
 \tif policyErr != nil {
 \t\treturn nil, nil, policyErr
 \t}
 \tvar routeDecision modelRouteDecision
-\tif !h.isHomeLocalExecutorModel(modelName) {
-\t\trouteDecision = h.applyModelRouter(ctx, entryProtocol, modelName, rawJSON, false, execOptions)
-\t}
-\tctx, modelName, rawJSON, policyErr = applyAPIKeyRoutedModelPolicy(ctx, modelName, rawJSON, &routeDecision)
+''',
+)
+replace_once(
+    handlers_execution_source,
+    '\tresponseProtocol := modelExecutionResponseProtocol(entryProtocol, exitProtocol)\n',
+    '''\tctx, modelName, rawJSON, policyErr = applyAPIKeyRoutedModelPolicy(ctx, modelName, rawJSON, &routeDecision)
 \tif policyErr != nil {
 \t\treturn nil, nil, policyErr
 \t}
+\tresponseProtocol := modelExecutionResponseProtocol(entryProtocol, exitProtocol)
 ''',
-    'ctx, modelName, rawJSON, policyErr = applyAPIKeyModelPolicy(h, ctx, modelName, rawJSON)',
 )
 replace_once(
     handlers_execution_source,
