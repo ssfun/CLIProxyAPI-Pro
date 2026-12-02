@@ -177,6 +177,16 @@ class BaselineGroupExecutionTests(unittest.TestCase):
         self.assertEqual(2, result.returncode, result.stderr)
         self.assertEqual([], commands)
 
+    def test_cleanup_rejects_premature_success_and_preserves_failure_status(self):
+        source = (ROOT / "scripts/validation/core.sh").read_text()
+        cleanup = source[source.index("cleanup() {"):source.index("run_timed() {")]
+        for completed, status, expected in ((0, 0, 1), (1, 0, 0), (0, 7, 7)):
+            with self.subTest(completed=completed, status=status), tempfile.TemporaryDirectory() as tmp:
+                script = ('set -eu\nrender_summary() { :; }\nbaseline_root=""\ncleanup_validation_tmp=0\n'
+                          'build_tmp="$1/build"\nvalidation_complete="$2"\n' + cleanup + '\nexit "$3"\n')
+                result = subprocess.run(["bash", "-c", script, "core-check", tmp, str(completed), str(status)])
+                self.assertEqual(expected, result.returncode)
+
 
 if __name__ == "__main__":
     unittest.main()

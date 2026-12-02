@@ -67,7 +67,7 @@ function mockFreeQuota(wait?: Promise<void>) {
     const header = request.url === XAI_FREE_QUOTA_PROBE_URL
       ? { 'x-ratelimit-limit-tokens': ['100'], 'x-ratelimit-remaining-tokens': ['70'] }
       : {};
-    return { statusCode: 200, hasStatusCode: true, body, bodyText: JSON.stringify(body), header,
+    return { statusCode: 200, body, bodyText: JSON.stringify(body), header,
       ...(request.url === XAI_FREE_QUOTA_PROBE_URL && { xaiCliQuotaSource: true }) };
   });
 }
@@ -85,7 +85,7 @@ for (const status of [200, 503]) {
       urls.push(url);
       await barrier.promise;
       const body = { config: { monthlyLimit: { val: 0 }, used: { val: 0 } } };
-      return { statusCode: status, hasStatusCode: true, body, bodyText: JSON.stringify(body), header: {} };
+      return { statusCode: status, body, bodyText: JSON.stringify(body), header: {} };
     });
     try {
       const request = PRO_XAI_CONFIG.fetchQuota({ name: 'fixture.json', auth_index: 'fixture' }, t);

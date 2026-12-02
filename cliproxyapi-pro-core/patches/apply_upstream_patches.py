@@ -4,6 +4,7 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+from antigravity_credits_contract import require_native_credits_recovery
 
 ROOT = Path(os.environ.get('SRC_ROOT', '/src/CLIProxyAPI'))
 PATCH_SOURCE_DIR = Path(__file__).resolve().parent / 'sources'
@@ -250,6 +251,7 @@ new_customization_paths = (
     'internal/cache/runtime_proxy_generation_pro.go',
     'internal/client/codex/live/realtime_usage_pro.go',
     'internal/runtime/executor/runtime_proxy_antigravity_pro.go',
+    'internal/auth/claude/metadata_bool_pro.go',
     'internal/auth/claude/runtime_proxy_transport_pro.go',
     'internal/runtime/executor/helps/runtime_proxy_utls_pro.go',
     'sdk/cliproxy/runtime_proxy_provider_pro.go',
@@ -305,6 +307,7 @@ new_customization_paths = (
 	'internal/api/server_model_policy.go',
 	'internal/runtime/executor/helps/quota_settlement_test.go',
 	'internal/runtime/executor/helps/usage_pro_extensions.go',
+    'internal/runtime/executor/codex_retry_after_pro.go',
 	'internal/runtime/executor/codex_retry_after_test.go',
     'internal/runtime/executor/helps/usage_speed_test.go',
 	'internal/runtime/executor/claude_usage_speed_test.go',
@@ -320,6 +323,7 @@ new_customization_paths = (
 	'internal/redisqueue/persistence_queue_test.go',
 	'sdk/api/handlers/handlers_speed_test.go',
 	'sdk/api/handlers/handlers_stream_cancellation_test.go',
+    'sdk/api/handlers/api_key_routing_pro.go',
 	'sdk/api/handlers/api_key_policy_test.go',
 	'sdk/api/handlers/api_key_policy_context_test.go',
 	'sdk/api/handlers/api_key_policy_home_test.go',
@@ -344,8 +348,6 @@ new_customization_paths = (
 	'sdk/cliproxy/runtime_proxy_override_test.go',
 	'sdk/cliproxy/auth/scheduler_runtime_state.go',
     'sdk/cliproxy/auth/inspection_refresh.go',
-    'sdk/cliproxy/auth/antigravity_credits_recovery_pro.go',
-    'sdk/cliproxy/auth/antigravity_credits_recovery_pro_test.go',
     'sdk/cliproxy/auth/pro_quota_protection.go',
     'internal/pro/routing/quota_protection.go',
     'internal/pro/routing/quota_protection_test.go',
@@ -364,6 +366,7 @@ for relative_path in new_customization_paths:
 queue_go_source('internal/runtime/executor/helps/runtime_proxy_helpers_pro.go')
 queue_go_source('sdk/cliproxy/runtime_proxy_provider_pro.go')
 queue_go_source('internal/runtime/executor/helps/runtime_proxy_utls_pro.go')
+queue_go_source('internal/auth/claude/metadata_bool_pro.go')
 queue_go_source('internal/auth/claude/runtime_proxy_transport_pro.go')
 queue_go_source('internal/runtime/executor/runtime_proxy_antigravity_pro.go')
 queue_go_source('internal/cache/runtime_proxy_generation_pro.go')
@@ -383,6 +386,7 @@ queue_go_source('internal/api/handlers/management/models_test.go')
 queue_go_source('internal/api/handlers/management/api_key_policy_test.go')
 queue_go_source('internal/api/handlers/management/auth_file_metadata.go')
 queue_go_source('internal/api/server_model_policy.go')
+queue_go_source('sdk/api/handlers/api_key_routing_pro.go')
 queue_go_source('sdk/api/handlers/api_key_policy_test.go')
 queue_go_source('sdk/api/handlers/api_key_policy_context_test.go')
 queue_go_source('sdk/api/handlers/api_key_policy_home_test.go')
@@ -391,6 +395,7 @@ queue_go_source('sdk/auth/filestore_identity_test.go')
 queue_go_source('internal/runtime/executor/api_key_policy_usage_test.go')
 queue_go_source('internal/runtime/executor/helps/quota_settlement_test.go')
 queue_go_source('internal/runtime/executor/helps/usage_pro_extensions.go')
+queue_go_source('internal/runtime/executor/codex_retry_after_pro.go')
 queue_go_source('internal/runtime/executor/codex_retry_after_test.go')
 queue_go_source('internal/runtime/executor/response_translation.go')
 queue_go_source('internal/runtime/executor/antigravity_runtime_proxy_test.go')
@@ -398,7 +403,6 @@ queue_go_source('internal/runtime/executor/helps/runtime_proxy_override_test.go'
 queue_go_source('internal/client/codex/live/runtime_proxy_override_test.go')
 queue_go_source('sdk/cliproxy/runtime_proxy_override_test.go')
 queue_go_source('internal/pluginhost/runtime_proxy_override_test.go')
-queue_go_source('internal/pro/observability/config_test.go')
 queue_go_source('sdk/cliproxy/usage/manager_pro_test.go')
 queue_go_source('sdk/cliproxy/usage/manager_extensions.go')
 queue_go_source('internal/pluginhost/plugin_executor_usage.go')
@@ -409,24 +413,6 @@ queue_go_source('sdk/cliproxy/auth/codex_retry_after_headers_test.go')
 queue_go_source('sdk/cliproxy/auth/schedulability_view.go')
 queue_go_source('sdk/cliproxy/auth/schedulability_view_test.go')
 
-claude_identity = ROOT / 'internal/auth/claude/identity.go'
-insert_before(
-    claude_identity,
-    '// ReadMetadataString reads a string-valued metadata entry under the metadata\n',
-    '''// ReadMetadataBool reads a boolean entry under the shared metadata lock.
-func ReadMetadataBool(metadata *map[string]any, key string) bool {
-\tif metadata == nil {
-\t\treturn false
-\t}
-\tclaudeDevicePoolMu.Lock()
-\tdefer claudeDevicePoolMu.Unlock()
-\tvalue, _ := (*metadata)[key].(bool)
-\treturn value
-}
-
-''',
-    'func ReadMetadataBool(',
-)
 claude_executor_auth = ROOT / 'internal/runtime/executor/claude_executor_auth.go'
 for flag, variable in (
     ('skip_account_profile', 'skip'),
@@ -438,43 +424,6 @@ for flag, variable in (
         f'\tif {variable}, _ := auth.Metadata["{flag}"].(bool); {variable} {{\n',
         f'\tif claudeauth.ReadMetadataBool(&auth.Metadata, "{flag}") {{\n',
     )
-
-# Native HTTP and WebSocket handshake helpers preserve Retry-After as of v8.0.45.
-# Keep the stricter parser only for the Pro WebSocket connection-limit override.
-codex_terminal = ROOT / 'internal/runtime/executor/codex_executor_terminal.go'
-insert_before(
-    codex_terminal,
-    'func newCodexStatusErrWithCooling(',
-    '''func parseCodexRetryAfterHeader(raw string, now time.Time) *time.Duration {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	const maxRetryAfterSeconds = int64(1<<63-1) / int64(time.Second)
-	deltaSeconds := true
-	for _, digit := range raw {
-		if digit < '0' || digit > '9' {
-			deltaSeconds = false
-			break
-		}
-	}
-	if deltaSeconds {
-		if seconds, err := strconv.ParseInt(raw, 10, 64); err == nil && seconds > 0 && seconds <= maxRetryAfterSeconds {
-			delay := time.Duration(seconds) * time.Second
-			return &delay
-		}
-	}
-	if resetAt, err := http.ParseTime(raw); err == nil {
-		if delay := resetAt.Sub(now); delay > 0 {
-			return &delay
-		}
-	}
-	return nil
-}
-
-''',
-    'func parseCodexRetryAfterHeader(',
-)
 
 codex_websocket_errors = ROOT / 'internal/runtime/executor/codex_websockets_errors.go'
 # v8.1.8 classifies billing errors before selecting retry hints. Preserve that
@@ -530,85 +479,6 @@ replace_once(
 ''',
     'want standard Retry-After 1s',
 )
-
-# Receiving Pong only releases the upload hook; it does not mean the request
-# has arrived. Keep the mock upstream alive until its reader receives it.
-# xAI already provides this synchronization upstream as of v8.0.43.
-for variant in ('WithSession', 'Sessionless', 'NonstreamSessionless'):
-    websocket_tests = codex_websocket_tests
-    signature = f'func TestCodexWebsockets_KeepalivePingDuringUpload_{variant}(t *testing.T) {{'
-    text = read(websocket_tests)
-    start = text.find(signature)
-    if start < 0:
-        raise SystemExit(f'function not found in {websocket_tests}: {signature!r}')
-    end = text.find('\nfunc ', start + len(signature))
-    if end < 0:
-        end = len(text)
-    body = text[start:end]
-    reader = '''\t\tgo func() {
-\t\t\tfor {
-\t\t\t\tif _, _, errRead := conn.ReadMessage(); errRead != nil {
-\t\t\t\t\treturn
-\t\t\t\t}
-\t\t\t}
-\t\t}()'''
-    if variant == 'WithSession':
-        reader = reader.replace('\t\t\t\t\treturn', '\t\t\t\t\treadErrCh <- errRead\n\t\t\t\t\treturn')
-    # v8.0.63 supplies the same barrier natively. Validate the complete reader
-    # and wait ordering before leaving it untouched; partial drift must fail.
-    if 'payloadReceived' in body:
-        native_reader = '\t\tpayloadReceived := make(chan struct{})\n' + reader.replace(
-            '\t\tgo func() {\n', '\t\tgo func() {\n\t\t\tsignaled := false\n', 1,
-        ).replace(
-            '\t\t\t}\n\t\t}()',
-            '\t\t\t\tif !signaled {\n\t\t\t\t\tsignaled = true\n'
-            '\t\t\t\t\tclose(payloadReceived)\n\t\t\t\t}\n\t\t\t}\n\t\t}()', 1,
-        )
-        wait_message = 'timed out waiting for client payload after pong'
-        if variant == 'Sessionless':
-            wait_message += ' on sessionless connection'
-        elif variant == 'NonstreamSessionless':
-            wait_message += ' on nonstream sessionless connection'
-        native_wait = (
-            '\t\tselect {\n\t\tcase <-payloadReceived:\n'
-            '\t\tcase <-time.After(5 * time.Second):\n'
-            f'\t\t\tt.Errorf("{wait_message}")\n'
-            '\t\t\treturn\n\t\t}\n'
-        )
-        response = '\t\trespPayload := '
-        if (body.count('payloadReceived') != 3
-                or body.count(native_reader) != 1
-                or body.count(native_wait) != 1
-                or body.count(response) != 1
-                or not body.index(native_reader) < body.index(native_wait) < body.index(response)):
-            raise SystemExit(f'expected native upload synchronization in {websocket_tests}: {signature}')
-        continue
-    if body.count(reader) != 1:
-        raise SystemExit(f'expected one upload reader in {websocket_tests}: {signature}')
-    # The Codex session test has an unused error channel before its reader.
-    body = body.replace(reader, '''\t\trequestReadCh := make(chan error, 1)
-\t\tgo func() {
-\t\t\t_, _, errRead := conn.ReadMessage()
-\t\t\trequestReadCh <- errRead
-\t\t}()''', 1)
-    body = body.replace('\t\treadErrCh := make(chan error, 1)\n', '', 1)
-    marker = '\t\trespPayload := '
-    if body.count(marker) != 1:
-        raise SystemExit(f'expected one terminal response in {websocket_tests}: {signature}')
-    body = body.replace(marker, '''\t\t// Pong unblocks the upload hook; wait for the actual request before closing.
-\t\tselect {
-\t\tcase errRead := <-requestReadCh:
-\t\t\tif errRead != nil {
-\t\t\t\tt.Errorf("read client request after pong: %v", errRead)
-\t\t\t\treturn
-\t\t\t}
-\t\tcase <-time.After(2 * time.Second):
-\t\t\tt.Error("timed out waiting for client request after pong")
-\t\t\treturn
-\t\t}
-
-''' + marker, 1)
-    write(websocket_tests, text[:start] + body + text[end:])
 
 home_concurrency = ROOT / 'sdk/cliproxy/auth/home_concurrency.go'
 # Preserve native carrier precedence, including aggregate and trusted deadlines;
@@ -753,15 +623,15 @@ replace_once(
 ''',
     '''
 	rawProxyURL := effectiveProxyURL(ctx, cfg, auth)
-	resolution := proxyutil.ResolveEffectiveProxy(rawProxyURL)
+	resolution, fallback := proxyutil.ResolveEffectiveProxyWithFallback(rawProxyURL)
 	if resolution.Effective != "" {
 		if transport := pooledProxyTransportResolved(resolution, cfg, auth); transport != nil {
 ''',
 )
 replace_once(
     proxy_helpers,
-    '\tif transport := pooledProxyTransport("", cfg, auth); transport != nil {\n',
-    '\tif transport := pooledProxyTransportResolved(resolution, cfg, auth); transport != nil {\n',
+    '\n\tif transport := pooledProxyTransport("", cfg, auth); transport != nil {\n',
+    '\n\tif transport := pooledProxyTransportResolved(fallback, cfg, auth); transport != nil {\n',
 )
 replace_once(
     proxy_helpers,
@@ -2296,19 +2166,6 @@ replace_once(
     '\ts.mgmt.SetPluginHost(optionState.pluginHost)\n\ts.mgmt.SetProApp(optionState.proApp)\n\tif optionState.proApp != nil && optionState.proApp.APIKeyPolicy() != nil {\n\t\toptionState.proApp.APIKeyPolicy().SetConfiguredAPIKeys(cfg.APIKeys)\n\t}\n',
     's.mgmt.SetProApp(optionState.proApp)',
 )
-if '\ts.handlers.SetPluginHost(optionState.pluginHost)\n' in read(server_source):
-    replace_once(
-        server_source,
-        '\ts.handlers.SetPluginHost(optionState.pluginHost)\n',
-    '''\tif optionState.proApp != nil {
-\t\ts.apiKeyPolicy = optionState.proApp.APIKeyPolicy()
-\t}
-\ts.handlers.SetPluginHost(optionState.pluginHost)
-''',
-    's.apiKeyPolicy = optionState.proApp.APIKeyPolicy()',
-)
-else:
-    pass
 
 replace_once(
     server_source,
@@ -2699,63 +2556,6 @@ replace_once(responses_claimed_test,
     '\tlocal.begin(true)\n',
     '\tlocal.begin(true)\n'
     '\tlocal.observe([]byte(`{"type":"response.created","response":{"id":"r1"}}`))\n')
-
-responses_interrupt_test = ROOT / 'sdk/api/handlers/openai/openai_responses_interrupt_test.go'
-# v8.0.63 supplies a cancellation completion barrier; preserve it instead of
-# replacing the atomic flag. Reject partial native synchronization changes.
-interrupt_body = read(responses_interrupt_test)
-if 'canceledCh' in interrupt_body:
-    native_cancellation_blocks = (
-        '''type blockingHTTPInterruptExecutor struct {
-\tcalls      atomic.Int32
-\tcanceled   atomic.Bool
-\tcanceledCh chan struct{}
-\tcancelOnce sync.Once
-}
-''',
-        '''\tif call == 1 {
-\t\tcontext.AfterFunc(ctx, func() {
-\t\t\te.canceled.Store(true)
-\t\t\te.cancelOnce.Do(func() {
-\t\t\t\tif e.canceledCh != nil {
-\t\t\t\t\tclose(e.canceledCh)
-\t\t\t\t}
-\t\t\t})
-\t\t})
-\t}
-''',
-        '''\t\t<-ctx.Done()
-\t\te.canceled.Store(true)
-\t\te.cancelOnce.Do(func() {
-\t\t\tif e.canceledCh != nil {
-\t\t\t\tclose(e.canceledCh)
-\t\t\t}
-\t\t})
-''',
-        '''\texecutor := &blockingHTTPInterruptExecutor{canceledCh: make(chan struct{})}''',
-        '''\tselect {
-\tcase <-executor.canceledCh:
-\tcase <-time.After(time.Second):
-\t\tt.Fatal("http upstream was not canceled")
-\t}
-\tif !executor.canceled.Load() {
-\t\tt.Fatal("http upstream was not canceled")
-\t}
-''',
-    )
-    if any(interrupt_body.count(block) != 1 for block in native_cancellation_blocks):
-        raise SystemExit(f'expected native cancellation synchronization in {responses_interrupt_test}')
-else:
-    replace_once(responses_interrupt_test,
-        '\tcanceled atomic.Bool\n', '\tcanceled chan struct{}\n')
-    replace_once(responses_interrupt_test,
-        '\t\te.canceled.Store(true)\n', '\t\tclose(e.canceled)\n')
-    replace_once(responses_interrupt_test,
-        'executor := &blockingHTTPInterruptExecutor{}',
-        'executor := &blockingHTTPInterruptExecutor{canceled: make(chan struct{})}')
-    replace_once(responses_interrupt_test,
-        '\tif !executor.canceled.Load() {\n\t\tt.Fatal("http upstream was not canceled")\n\t}',
-        '\tselect {\n\tcase <-executor.canceled:\n\tcase <-time.After(5 * time.Second):\n\t\tt.Fatal("http upstream was not canceled")\n\t}')
 
 # Upstream v8.0.43 handles queued terminal errors through handleErr and
 # PendingStreamError; retain the regression coverage without duplicating it.
@@ -3161,148 +2961,6 @@ replace_once(
 \ttoken, authorization, expiresAt, errCreate := h.clientSecrets.create(upstreamSession, lifetime, issuerPrincipalValue, issuerProviderValue, issuerIdentity)
 ''',
     'issuerIdentity, _ := apikeypolicy.IdentityFromContext',
-)
-
-# ACP aliases must reach Home authorization unchanged. The native plugin adapter
-# normalizes models and request bodies only after grant.prepare installs the grant.
-handlers_routing_source = ROOT / 'sdk/api/handlers/handlers_routing.go'
-add_go_import(handlers_routing_source, '"' + import_path('internal/interfaces') + '"\n', '\tapikeypolicy "' + import_path('internal/pro/apikeypolicy') + '"\n')
-insert_before(
-    handlers_routing_source,
-    'func (h *BaseAPIHandler) getRequestDetails(modelName string) (providers []string, normalizedModel string, err *interfaces.ErrorMessage) {\n',
-    '''func applyAPIKeyModelPolicy(h *BaseAPIHandler, ctx context.Context, modelName string, rawJSON []byte) (context.Context, string, []byte, *interfaces.ErrorMessage) {
-\tdecision, configured := apikeypolicy.DecisionFromContext(ctx)
-\tif !configured {
-\t\treturn ctx, modelName, rawJSON, nil
-\t}
-\t// A Profile's exact alias contract wins over the host-wide auto resolver.
-\t// Passthrough keeps the upstream order unchanged; profile requests first
-\t// apply their exact mapping and only resolve an unmapped auto model.
-\tparsed := thinking.ParseSuffix(modelName)
-\tprofileOwnsMapping := decision.Mode == apikeypolicy.ModeProfile && (decision.HasExactModelMapping(modelName) || (parsed.HasSuffix && decision.HasExactModelMapping(parsed.ModelName)))
-\tif profileOwnsMapping {
-\t\teffectiveModel, errApply := decision.ApplyModel(modelName)
-\t\tif errApply != nil {
-\t\t\treturn ctx, "", nil, apiKeyPolicyExecutionError(errApply)
-\t\t}
-\t\tctx = apikeypolicy.WithDecision(ctx, decision.WithModels(modelName, effectiveModel))
-\t\tif effectiveModel == modelName || len(rawJSON) == 0 {
-\t\t\treturn ctx, effectiveModel, rawJSON, nil
-\t\t}
-\t\tdoc := ojson.NewDoc(rawJSON)
-\t\tif errSet := doc.Set("model", effectiveModel); errSet != nil {
-\t\t\treturn ctx, "", nil, apiKeyPolicyExecutionError(apikeypolicy.ErrUnavailable)
-\t\t}
-\t\treturn ctx, effectiveModel, doc.Bytes(), nil
-\t}
-\tresolvedModel := modelName
-\thomeEnabled := h != nil && h.AuthManager != nil && h.AuthManager.HomeEnabled()
-\tif parsed.ModelName == "auto" && !homeEnabled {
-\t\tresolvedBase := util.ResolveAutoModel(parsed.ModelName)
-\t\tif parsed.HasSuffix {
-\t\t\tresolvedModel = fmt.Sprintf("%s(%s)", resolvedBase, parsed.RawSuffix)
-\t\t} else {
-\t\t\tresolvedModel = resolvedBase
-\t\t}
-\t} else if !homeEnabled {
-\t\tresolvedModel = util.ResolveAutoModel(modelName)
-\t}
-\teffectiveModel, errApply := decision.ApplyModel(resolvedModel)
-\tif errApply != nil {
-\t\treturn ctx, "", nil, apiKeyPolicyExecutionError(errApply)
-\t}
-\tctx = apikeypolicy.WithDecision(ctx, decision.WithModels(modelName, effectiveModel))
-\tif effectiveModel == modelName || len(rawJSON) == 0 {
-\t\treturn ctx, effectiveModel, rawJSON, nil
-\t}
-\tdoc := ojson.NewDoc(rawJSON)
-\tif errSet := doc.Set("model", effectiveModel); errSet != nil {
-\t\treturn ctx, "", nil, apiKeyPolicyExecutionError(apikeypolicy.ErrUnavailable)
-\t}
-\treturn ctx, effectiveModel, doc.Bytes(), nil
-}
-
-func applyAPIKeyRoutedModelPolicy(ctx context.Context, modelName string, rawJSON []byte, routeDecision *modelRouteDecision) (context.Context, string, []byte, *interfaces.ErrorMessage) {
-\tif routeDecision == nil || routeDecision.Provider == "" || strings.TrimSpace(routeDecision.Model) == "" {
-\t\treturn ctx, modelName, rawJSON, nil
-\t}
-\tdecision, configured := apikeypolicy.DecisionFromContext(ctx)
-\tif !configured {
-\t\treturn ctx, modelName, rawJSON, nil
-\t}
-\teffectiveModel, errApply := decision.ValidateEffectiveModel(routeDecision.Model)
-\tif errApply != nil {
-\t\treturn ctx, "", nil, apiKeyPolicyExecutionError(errApply)
-\t}
-\trouteDecision.Model = effectiveModel
-\tattribution := decision.UsageAttribution()
-\tctx = apikeypolicy.WithDecision(ctx, decision.WithModels(attribution.RequestedModel, effectiveModel))
-\tif len(rawJSON) == 0 {
-\t\treturn ctx, modelName, rawJSON, nil
-\t}
-\tdoc := ojson.NewDoc(rawJSON)
-\tif errSet := doc.Set("model", effectiveModel); errSet != nil {
-\t\treturn ctx, "", nil, apiKeyPolicyExecutionError(apikeypolicy.ErrUnavailable)
-\t}
-\treturn ctx, modelName, doc.Bytes(), nil
-}
-
-func applyAPIKeyProviderPolicy(ctx context.Context, providers []string) ([]string, *interfaces.ErrorMessage) {
-\tdecision, configured := apikeypolicy.DecisionFromContext(ctx)
-\tif !configured {
-\t\treturn providers, nil
-\t}
-\tfiltered, errFilter := decision.FilterProviders(providers)
-\tif errFilter != nil {
-\t\treturn nil, apiKeyPolicyExecutionError(errFilter)
-\t}
-\treturn filtered, nil
-}
-
-func admitAPIKeyQuota(ctx context.Context) (context.Context, *interfaces.ErrorMessage) {
-\tadmitted, err := apikeypolicy.AdmitQuotaTurn(ctx)
-\tif err != nil {
-\t\treturn ctx, apiKeyPolicyExecutionError(err)
-\t}
-\treturn admitted, nil
-}
-
-func requireAPIKeyExecutionProvider(ctx context.Context, provider string) *interfaces.ErrorMessage {
-\tdecision, configured := apikeypolicy.DecisionFromContext(ctx)
-\tif !configured {
-\t\treturn nil
-\t}
-\tif errAllowed := decision.AllowsProvider(provider); errAllowed != nil {
-\t\treturn apiKeyPolicyExecutionError(errAllowed)
-\t}
-\treturn nil
-}
-
-func apiKeyPolicyExecutionError(err error) *interfaces.ErrorMessage {
-\tstatus := http.StatusServiceUnavailable
-\tcode := "api_key_policy_unavailable"
-\tmessage := "API key policy is unavailable"
-\terrorType := "server_error"
-\tif quotaErr, ok := err.(*apikeypolicy.QuotaExceededError); ok {
-\t\tstatus = http.StatusTooManyRequests
-\t\tcode = "api_key_quota_exceeded"
-\t\tmessage = quotaErr.Error()
-\t\terrorType = "permission_error"
-\t} else if policyErr, ok := err.(*apikeypolicy.PolicyError); ok {
-\t\tstatus = http.StatusForbidden
-\t\tcode = policyErr.Code
-\t\tmessage = policyErr.Message
-\t\terrorType = "permission_error"
-\t}
-\tbody := ojson.NewDocString(`{"error":{"message":"","type":"","code":""}}`)
-\t_ = body.Set("error.message", message)
-\t_ = body.Set("error.type", errorType)
-\t_ = body.Set("error.code", code)
-\treturn &interfaces.ErrorMessage{StatusCode: status, Error: errors.New(body.String())}
-}
-
-''',
-    'func applyAPIKeyModelPolicy(',
 )
 
 handlers_execution_source = ROOT / 'sdk/api/handlers/handlers_execution.go'
@@ -3819,7 +3477,6 @@ replace_once(
     '''\t// Get all models visible to the frozen request policy.
 ''',
 )
-add_go_import(openai_handlers_source, '"' + import_path('internal/registry') + '"\n', '\tcodexmodels "' + import_path('internal/client/codex/models') + '"\n')
 add_go_import(openai_handlers_source, '"' + import_path('internal/registry') + '"\n', '\tresponsesclaude "' + import_path('internal/translator/claude/openai/responses') + '"\n')
 
 claude_handlers_source = ROOT / 'sdk/api/handlers/claude/code_handlers.go'
@@ -3869,7 +3526,6 @@ replace_once(
 )
 
 gemini_handlers_source = ROOT / 'sdk/api/handlers/gemini/gemini_handlers.go'
-add_go_import(gemini_handlers_source, '"context"\n', '"github.com/MoeForge/moego/json"\n')
 insert_before(
     gemini_handlers_source,
     'func (h *GeminiAPIHandler) GeminiModels(c *gin.Context) {\n',
@@ -4012,15 +3668,6 @@ replace_once(
 ''',
     'proApplication, errProApp := proapp.New',
 )
-if '\t\tpluginHost:          pluginHost,\n' in read(builder_source):
-    replace_once(
-        builder_source,
-        '\t\tpluginHost:          pluginHost,\n',
-    '\t\tpluginHost:          pluginHost,\n\t\tproApp:         proApplication,\n',
-    'proApp:         proApplication',
-)
-else:
-    pass
 replace_once(
     builder_source,
     '''\tif b.postAuthHook != nil {
@@ -4282,16 +3929,11 @@ auth_conductor_stream = ROOT / 'sdk/cliproxy/auth/conductor_stream.go'
 auth_conductor_home_execution = ROOT / 'sdk/cliproxy/auth/conductor_home_execution.go'
 auth_conductor_home = ROOT / 'sdk/cliproxy/auth/conductor_home.go'
 
-for target in (
+add_go_import(
     auth_conductor_stream,
-    auth_conductor_home_execution,
-    auth_conductor_home,
-):
-    add_go_import(
-        target,
-        f'\tcliproxyexecutor "{import_path("sdk/cliproxy/executor")}"\n',
-        f'\tcoreusage "{import_path("sdk/cliproxy/usage")}"\n',
-    )
+    f'\tcliproxyexecutor "{import_path("sdk/cliproxy/executor")}"\n',
+    f'\tcoreusage "{import_path("sdk/cliproxy/usage")}"\n',
+)
 
 # Both native stream layouts create cancellable attempt contexts before the
 # initial call and two possible 401 retries. In v8.1.9 a route error still creates
@@ -5380,8 +5022,7 @@ replace_once(
 )
 
 plugin_executor_adapter = ROOT / 'internal/pluginhost/adapters_executors.go'
-if 'ApplyPluginExecutorAttribution' in read(plugin_executor_adapter):
-    replace_once(
+replace_once(
     plugin_executor_adapter,
     '''\tif reporter != nil {
 \t\treporter.ApplyPluginExecutorAttribution(a.pluginID, pluginResp.Attribution)
@@ -5413,42 +5054,9 @@ if 'ApplyPluginExecutorAttribution' in read(plugin_executor_adapter):
 \treturn resp, pluginResp.Attribution, nil
 ''',
     'publishPluginExecutorUsage(ctx, reporter, pluginExecutorUsageFormat(prepared), resp.Payload, false)',
-    )
-else:
-    replace_once(
-    plugin_executor_adapter,
-    '''\tif reporter != nil {
-\t\treporter.RecordFirstPacket()
-\t\tdetail := helps.ParsePluginExecutorResponseUsage(prepared.outputFormat.String(), pluginResp.Payload)
-\t\treporter.Publish(ctx, detail)
-\t\treporter.EnsurePublished(ctx)
-\t}
+)
 
-\treturn coreexecutor.Response{
-\t\tPayload:  a.translateExecutorResponse(ctx, prepared, pluginResp.Payload, false, nil),
-\t\tMetadata: cloneAnyMap(pluginResp.Metadata),
-\t\tHeaders:  cloneHeader(pluginResp.Headers),
-\t}, nil
-''',
-    '''\tctx = pluginExecutorUsageContext(ctx, pluginResp.Headers)
-\tresp = coreexecutor.Response{
-\t\tPayload:  a.translateExecutorResponse(ctx, prepared, pluginResp.Payload, false, nil),
-\t\tMetadata: cloneAnyMap(pluginResp.Metadata),
-\t\tHeaders:  cloneHeader(pluginResp.Headers),
-\t}
-\tif reporter != nil {
-\t\treporter.RecordFirstPacket()
-\t\tif !publishPluginExecutorUsage(ctx, reporter, pluginExecutorUsageFormat(prepared), resp.Payload, false) {
-\t\t\treporter.EnsurePublished(ctx)
-\t\t}
-\t}
-\treturn resp, nil
-''',
-    'publishPluginExecutorUsage(ctx, reporter, pluginExecutorUsageFormat(prepared), resp.Payload, false)',
-    )
-
-if 'ApplyPluginExecutorAttribution' in read(plugin_executor_adapter):
-    replace_once(
+replace_once(
     plugin_executor_adapter,
     '''\tchunks := a.observeAndTranslateExecutorStream(ctx, prepared, pluginResp.Chunks, reporter)
 \treturn &coreexecutor.StreamResult{
@@ -5464,25 +5072,7 @@ if 'ApplyPluginExecutorAttribution' in read(plugin_executor_adapter):
 \t}, pluginResp.Attribution, nil
 ''',
     'ctx = pluginExecutorUsageContext(ctx, pluginResp.Headers)\n\tchunks := a.observeAndTranslateExecutorStream',
-    )
-else:
-    replace_once(
-    plugin_executor_adapter,
-    '''\tchunks := a.observeAndTranslateExecutorStream(ctx, prepared, pluginResp.Chunks, reporter)
-\treturn &coreexecutor.StreamResult{
-\t\tHeaders: cloneHeader(pluginResp.Headers),
-\t\tChunks:  chunks,
-\t}, nil
-''',
-    '''\tctx = pluginExecutorUsageContext(ctx, pluginResp.Headers)
-\tchunks := a.observeAndTranslateExecutorStream(ctx, prepared, pluginResp.Chunks, reporter)
-\treturn &coreexecutor.StreamResult{
-\t\tHeaders: cloneHeader(pluginResp.Headers),
-\t\tChunks:  chunks,
-\t}, nil
-''',
-    'ctx = pluginExecutorUsageContext(ctx, pluginResp.Headers)\n\tchunks := a.observeAndTranslateExecutorStream',
-    )
+)
 
 replace_once(
     ROOT / 'internal/pluginhost/adapters_executors.go',
@@ -6890,7 +6480,6 @@ replace_once(
     'Selected int64',
 )
 
-queue_go_source('internal/pro/routing/quota_protection.go')
 queue_go_source('sdk/cliproxy/auth/pro_quota_protection.go')
 queue_go_source('internal/api/handlers/management/quota_recovery.go')
 
@@ -7858,7 +7447,6 @@ func snapshotAuthInputsEqual(a, b *Auth) bool {
 ''',
     'func snapshotAuthInputsEqual(',
 )
-add_go_import(ROOT / 'sdk/cliproxy/auth/conductor_lifecycle.go', '\t"math"\n', '\t"reflect"\n')
 
 watcher_created_at = watcher_update_indent + 'auth.CreatedAt = existing.CreatedAt\n'
 replace_once(
@@ -7950,49 +7538,11 @@ replace_once(
     '\tmodels = appendDistinctModels(models, policyPlugins)',
 )
 
-# Recovery may observe an unavailable hint just before a balance refresh publishes.
-# Invalidate only the observation that justified cleanup, in local and Home modes.
+# Require the native scoped clear and Home CAS path before publishing any patches.
 antigravity_credits = ROOT / 'internal/runtime/executor/antigravity_executor_credits.go'
-antigravity_credits_old = '''	defer unlock()
-	_, hadFailure := antigravityCreditsFailureByAuth.LoadAndDelete(key)
-	if hint, ok := cliproxyauth.GetAntigravityCreditsHintForAuth(auth); ok && hint.Known && !hint.Available {'''
-legacy_credits_setter = '\t\t\tcliproxyauth.SetAntigravityCreditsHintForAuth(auth, cliproxyauth.AntigravityCreditsHint{})'
-native_credits_home = '''\tif client, homeMode, errClient := currentAntigravityKVClient(); homeMode {
-\t\tclearAntigravityCreditsFailureStateHomeKV(auth, client, errClient)
-\t\treturn
-\t}
-'''
-native_credits_recovery = '''\tif cliproxyauth.ClearAntigravityCreditsUnavailableHintForAuthChecked(auth, hadFailure) {
-\t\tantigravityCreditsBalanceByAuth.Delete(key)
-\t}
-'''
-credits_recovery_source = read(antigravity_credits)
-if (credits_recovery_source.count(antigravity_credits_old) == 1
-        and credits_recovery_source.count(legacy_credits_setter) == 1
-        and 'ClearAntigravityCreditsUnavailableHintForAuthChecked' not in credits_recovery_source):
-    replace_once(
-        antigravity_credits,
-        antigravity_credits_old,
-        '''	_, hadFailure := antigravityCreditsFailureByAuth.LoadAndDelete(key)
-	hint, ok := cliproxyauth.GetAntigravityCreditsHintForAuth(auth)
-	unlock()
-	if ok && hint.Known && !hint.Available {''',
-    )
-    replace_once(
-        antigravity_credits,
-        legacy_credits_setter,
-        '\t\t\tcliproxyauth.CompareAndSwapAntigravityCreditsHintForAuth(auth, hint, cliproxyauth.AntigravityCreditsHint{})',
-    )
-    queue_go_source('sdk/cliproxy/auth/antigravity_credits_recovery_pro.go')
-    queue_go_source('sdk/cliproxy/auth/antigravity_credits_recovery_pro_test.go')
-elif (credits_recovery_source.count(native_credits_recovery) == 1
-      and credits_recovery_source.count(native_credits_home) == 1
-      and antigravity_credits_old not in credits_recovery_source
-      and legacy_credits_setter not in credits_recovery_source
-      and 'CompareAndSwapAntigravityCreditsHintForAuth' not in credits_recovery_source):
-    # v8.1.8 and v8.1.9 own atomic local/Home cleanup. Do not emit the unused
-    # legacy helper: v8.1.9 also replaced the private sync.Map cache it used.
-    native_credits_hint_clear = '''func ClearAntigravityCreditsUnavailableHintForAuthChecked(auth *Auth, clearFresh bool) bool {
+require_native_credits_recovery(read(antigravity_credits))
+
+native_credits_hint_clear = '''func ClearAntigravityCreditsUnavailableHintForAuthChecked(auth *Auth, clearFresh bool) bool {
 \tunlock, current := lockAntigravityCreditsHintScope(auth)
 \tif !current {
 \t\treturn false
@@ -8009,15 +7559,13 @@ elif (credits_recovery_source.count(native_credits_recovery) == 1
 \treturn false
 }
 '''
-    native_hint_layouts = (
-        native_credits_hint_clear,
-        native_credits_hint_clear.replace('time.Now()', 'antigravityCreditsNow()'),
-    )
-    credits_hint_source = read(ROOT / 'sdk/cliproxy/auth/antigravity_credits.go')
-    if sum(credits_hint_source.count(layout) for layout in native_hint_layouts) != 1:
-        raise SystemExit('unsupported native credits hint recovery layout')
-else:
-    raise SystemExit(f'unsupported credits recovery layout in {antigravity_credits}')
+native_hint_layouts = (
+    native_credits_hint_clear,
+    native_credits_hint_clear.replace('time.Now()', 'antigravityCreditsNow()'),
+)
+credits_hint_source = read(ROOT / 'sdk/cliproxy/auth/antigravity_credits.go')
+if sum(credits_hint_source.count(layout) for layout in native_hint_layouts) != 1:
+    raise SystemExit('unsupported native credits hint recovery layout')
 
 # Upstream 8.1.4 can emit the initial tenant server_list before the
 # asynchronously populated server records are visible. The production
@@ -8048,14 +7596,12 @@ format_go_writes([
     'sdk/cliproxy/auth/inspection_refresh.go',
     'sdk/cliproxy/auth/inspection_refresh_test.go',
     'internal/runtime/executor/inspection_refresh_compat_test.go',
-    'internal/runtime/executor/antigravity_executor_credits.go',
-    'sdk/cliproxy/auth/antigravity_credits_recovery_pro.go',
-    'sdk/cliproxy/auth/antigravity_credits_recovery_pro_test.go',
     'sdk/cliproxy/auth/conductor_lifecycle.go',
     'sdk/cliproxy/service_auth.go',
     'internal/cache/runtime_proxy_generation_pro.go',
     'internal/client/codex/live/realtime_usage_pro.go',
     'internal/runtime/executor/runtime_proxy_antigravity_pro.go',
+    'internal/auth/claude/metadata_bool_pro.go',
     'internal/auth/claude/runtime_proxy_transport_pro.go',
     'internal/runtime/executor/helps/runtime_proxy_utls_pro.go',
     'sdk/cliproxy/runtime_proxy_provider_pro.go',
@@ -8155,7 +7701,7 @@ format_go_writes([
     'internal/runtime/executor/claude_stream_terminal.go',
     'internal/runtime/executor/codex_executor_execute.go',
     'internal/runtime/executor/codex_executor_stream.go',
-    'internal/runtime/executor/codex_executor_terminal.go',
+    'internal/runtime/executor/codex_retry_after_pro.go',
     'internal/runtime/executor/codex_retry_after_test.go',
     'internal/runtime/executor/codex_websockets_errors.go',
     'internal/runtime/executor/codex_websockets_execute.go',
@@ -8275,13 +7821,13 @@ format_go_writes([
 	'sdk/auth/filestore_identity.go',
 	'sdk/auth/filestore_identity_test.go',
     'sdk/api/handlers/handlers.go',
+    'sdk/api/handlers/api_key_routing_pro.go',
     'sdk/api/handlers/api_key_policy_test.go',
 	'sdk/api/handlers/api_key_policy_context_test.go',
 	'sdk/api/handlers/api_key_policy_home_test.go',
     'sdk/api/handlers/handlers_context.go',
     'sdk/api/handlers/handlers_execution.go',
     'sdk/api/handlers/handlers_interceptors.go',
-    'sdk/api/handlers/handlers_routing.go',
     'sdk/api/handlers/handlers_stream.go',
     'sdk/api/handlers/handlers_stream_cancellation_test.go',
     'sdk/api/handlers/openai/openai_handlers.go',
@@ -8322,11 +7868,5 @@ format_go_writes([
     'sdk/proxyutil/runtime_override.go',
     'sdk/proxyutil/runtime_override_test.go',
 ])
-lifecycle_out = ROOT / 'sdk/cliproxy/auth/conductor_lifecycle.go'
-if lifecycle_out in _writes:
-    lifecycle_text = read(lifecycle_out)
-    lifecycle_text = lifecycle_text.replace('return current, false, true, nil', 'return current, false, true, false, nil')
-    lifecycle_text = lifecycle_text.replace('return nil, false, true, fmt.Errorf', 'return nil, false, true, false, fmt.Errorf')
-    write(lifecycle_out, lifecycle_text)
 
 flush_writes()

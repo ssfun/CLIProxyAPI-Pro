@@ -1,10 +1,14 @@
-"""Emit the legacy credits overlay only when native atomic cleanup is absent."""
+"""Require native atomic credits cleanup before the generator writes any files."""
 import ast
+import sys
 import unittest
 from pathlib import Path
 
 
 PATCHER = Path(__file__).resolve().parents[2] / 'cliproxyapi-pro-core/patches/apply_upstream_patches.py'
+sys.path.insert(0, str(PATCHER.parent))
+from antigravity_credits_contract import require_native_credits_recovery
+
 EXECUTOR = Path('core/internal/runtime/executor/antigravity_executor_credits.go')
 AUTH = Path('core/sdk/cliproxy/auth/antigravity_credits.go')
 LEGACY = '''\tdefer unlock()
@@ -68,7 +72,7 @@ class CreditsRecoveryPatchContractTest(unittest.TestCase):
     def replay(self, executor, auth=''):
         source = {EXECUTOR: executor, AUTH: auth}
         self.pending, self.queued = {}, []
-        env = {'Path': Path, 'ROOT': Path('core'),
+        env = {'Path': Path, 'ROOT': Path('core'), 'require_native_credits_recovery': require_native_credits_recovery,
                'read': lambda target: self.pending.get(target, source[target]),
                'write': lambda target, content: self.pending.__setitem__(target, content),
                'queue_go_source': self.queued.append}
@@ -85,20 +89,15 @@ class CreditsRecoveryPatchContractTest(unittest.TestCase):
                 self.assertEqual(self.pending, {})
                 self.assertEqual(self.queued, [])
 
-    def test_legacy_observation_keeps_conditional_publication_helper(self):
-        result = self.replay(LEGACY)
-        patched = result[EXECUTOR]
-        self.assertIn('CompareAndSwapAntigravityCreditsHintForAuth(auth, hint,', patched)
-        self.assertNotIn('cliproxyauth.SetAntigravityCreditsHintForAuth(', patched)
-        self.assertIn('hint, ok := cliproxyauth.GetAntigravityCreditsHintForAuth(auth)\n\tunlock()\n', patched)
-        self.assertEqual(self.queued, [
-            'sdk/cliproxy/auth/antigravity_credits_recovery_pro.go',
-            'sdk/cliproxy/auth/antigravity_credits_recovery_pro_test.go',
-        ])
+    def test_unavailable_hint_check_in_another_function_is_allowed(self):
+        reader = 'func creditsAvailable() bool {\n\tif ok && hint.Known && !hint.Available {\n\t\treturn false\n\t}\n\treturn true\n}\n'
+        self.assertEqual(self.replay(reader + NATIVE, AUTH_HELPER)[EXECUTOR], reader + NATIVE)
 
     def test_unknown_mixed_or_partial_layouts_fail_without_writes_or_sources(self):
         for executor, auth in (
-            ('', AUTH_HELPER), (LEGACY + NATIVE, AUTH_HELPER),
+            ('', AUTH_HELPER), (LEGACY, ''), (NATIVE.replace('\tdefer unlock()', LEGACY + '\tdefer unlock()'), AUTH_HELPER),
+            (NATIVE.replace('\tdefer unlock()', '\tif ok && hint.Known && !hint.Available {\n\t\treturn\n\t}\n\tdefer unlock()'), AUTH_HELPER),
+            (NATIVE.replace('func clearAntigravityCreditsFailureState(', 'func anotherFunction('), AUTH_HELPER),
             (NATIVE + NATIVE, AUTH_HELPER), (LEGACY + LEGACY, ''),
             (LEGACY.replace('cliproxyauth.SetAntigravityCreditsHintForAuth', 'anotherSetter'), ''),
             (NATIVE.replace('clearAntigravityCreditsFailureStateHomeKV(auth, client, errClient)', ''), AUTH_HELPER),

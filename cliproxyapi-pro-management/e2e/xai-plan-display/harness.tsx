@@ -25,7 +25,7 @@ let subscriptionFailure = false;
 let releaseSubscription: (() => void) | undefined;
 let subscriptionGate = Promise.resolve();
 const response = (body: unknown, statusCode = 200): ApiCallResult => ({
-  statusCode, hasStatusCode: true, header: {}, body, bodyText: JSON.stringify(body),
+  statusCode, header: {}, body, bodyText: JSON.stringify(body),
 });
 apiCallApi.request = async ({ url }) => {
   requests.push(url);

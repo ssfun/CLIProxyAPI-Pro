@@ -57,22 +57,27 @@ func ClearRuntimeProxyOverride() {
 // proxy-pool hops must be able to parse and dial their configured node without
 // re-entering the process-wide takeover.
 func ResolveEffectiveProxy(raw string) RuntimeProxyResolution {
-	trimmed := strings.TrimSpace(raw)
 	runtimeProxyOverride.RLock()
-	enabled := runtimeProxyOverride.enabled
-	base := runtimeProxyOverride.base
-	effective := runtimeProxyOverride.effective
-	generation := runtimeProxyOverride.generation
-	runtimeProxyOverride.RUnlock()
-	if enabled && trimmed == base {
-		return RuntimeProxyResolution{
-			Raw:        trimmed,
-			Effective:  effective,
-			Generation: generation,
-			Overridden: true,
-		}
+	defer runtimeProxyOverride.RUnlock()
+	return resolveEffectiveProxyLocked(raw)
+}
+
+// ResolveEffectiveProxyWithFallback resolves both the requested route and the
+// empty setting used if that route cannot build a transport, in one generation.
+func ResolveEffectiveProxyWithFallback(raw string) (route, fallback RuntimeProxyResolution) {
+	runtimeProxyOverride.RLock()
+	defer runtimeProxyOverride.RUnlock()
+	return resolveEffectiveProxyLocked(raw), resolveEffectiveProxyLocked("")
+}
+
+func resolveEffectiveProxyLocked(raw string) RuntimeProxyResolution {
+	raw = strings.TrimSpace(raw)
+	route := RuntimeProxyResolution{Raw: raw, Effective: raw, Generation: runtimeProxyOverride.generation}
+	if runtimeProxyOverride.enabled && raw == runtimeProxyOverride.base {
+		route.Effective = runtimeProxyOverride.effective
+		route.Overridden = true
 	}
-	return RuntimeProxyResolution{Raw: trimmed, Effective: trimmed, Generation: generation}
+	return route
 }
 
 func resolveRuntimeProxyOverride(raw string) string {

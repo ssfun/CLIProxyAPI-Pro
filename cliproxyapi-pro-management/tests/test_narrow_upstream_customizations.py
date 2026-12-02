@@ -87,7 +87,8 @@ class NarrowUpstreamCustomizationsTest(unittest.TestCase):
 
             self.assertIn('useExecutor?: boolean;', first)
             self.assertIn('use_executor?: boolean;', first)
-            self.assertIn('hasStatusCode: boolean;', first)
+            self.assertNotIn('hasStatusCode', first)
+            self.assertIn('xaiCliQuotaSource?: boolean;', first)
             self.assertIn('response?.status_code ?? response?.statusCode', first)
             self.assertIn('response?.header ?? response?.headers ?? {}', first)
 

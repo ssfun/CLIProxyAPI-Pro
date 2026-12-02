@@ -1363,24 +1363,19 @@ def patch_api_call_executor_contract(target: Path) -> None:
     replace_once(
         path,
         "export interface ApiCallResult<T = unknown> {\n  statusCode: number;\n",
-        "export interface ApiCallResult<T = unknown> {\n  statusCode: number;\n  hasStatusCode: boolean;\n  xaiCliQuotaSource?: boolean;\n",
+        "export interface ApiCallResult<T = unknown> {\n  statusCode: number;\n  xaiCliQuotaSource?: boolean;\n",
     )
     replace_once(
         path,
         "    const statusCode = Number(response?.status_code ?? 0);\n"
         "    const header = (response?.header ?? {}) as Record<string, string[]>;\n",
-        "    const rawStatusCode = response?.status_code ?? response?.statusCode;\n"
-        "    const hasStatusCode =\n"
-        "      rawStatusCode !== undefined &&\n"
-        "      rawStatusCode !== null &&\n"
-        "      String(rawStatusCode).trim() !== '';\n"
-        "    const statusCode = Number(rawStatusCode ?? 0);\n"
+        "    const statusCode = Number(response?.status_code ?? response?.statusCode ?? 0);\n"
         "    const header = (response?.header ?? response?.headers ?? {}) as Record<string, string[]>;\n",
     )
     replace_once(
         path,
         "    return {\n      statusCode,\n      header,\n",
-        "    return {\n      statusCode,\n      hasStatusCode,\n      ...(typeof response?.xai_cli_quota_source === 'boolean' && { xaiCliQuotaSource: response.xai_cli_quota_source }),\n      header,\n",
+        "    return {\n      statusCode,\n      ...(typeof response?.xai_cli_quota_source === 'boolean' && { xaiCliQuotaSource: response.xai_cli_quota_source }),\n      header,\n",
     )
 
 
@@ -2135,31 +2130,34 @@ def patch_quota_success_timestamps(target: Path) -> None:
 def patch_auth_files_gemini_quota_latest(target: Path) -> None:
     path = target / 'src/features/authFiles/constants.ts'
     ensure_string_union_member(path, 'QuotaProviderType', 'gemini-cli', 'codex')
-    for marker in (
-        'export const QUOTA_PROVIDER_TYPES = new Set<QuotaProviderType>([',
-        'export const AUTH_FILE_MANUAL_REFRESH_PROVIDERS = new Set([',
-    ):
-        text = read(path)
-        start = text.find(marker)
-        end = text.find('\n]);' if 'Set' in marker or 'PROVIDERS' in marker else '\n];', start)
-        if start == -1 or end == -1:
-            raise RuntimeError(f'Provider list not found in {path}: {marker}')
-        block = text[start:end]
-        if "'gemini-cli'" in block:
-            continue
-        updated = block.replace("  'codex',\n", "  'codex',\n  'gemini-cli',\n", 1)
-        write(path, f'{text[:start]}{updated}{text[end:]}')
-    old_refresh_support = "export const supportsAuthFileManualRefresh = (provider: unknown): boolean =>\n  AUTH_FILE_MANUAL_REFRESH_PROVIDERS.has(normalizeProviderKey(String(provider ?? '')));"
-    if old_refresh_support in read(path):
-        replace_once(
-            path,
-            old_refresh_support,
-            "export const supportsAuthFileManualRefresh = (provider: unknown): boolean => {\n"
-            "  const normalized = normalizeProviderKey(String(provider ?? ''));\n"
-            "  if (normalized === 'gemini-cli') return false;\n"
-            "  return AUTH_FILE_MANUAL_REFRESH_PROVIDERS.has(normalized);\n"
-            "};",
-        )
+    text = read(path)
+    literal = r"""(?:'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")"""
+    comment = r'//[^\n]*|/\*[\s\S]*?\*/'
+    quota_set = re.search(
+        r'^export const QUOTA_PROVIDER_TYPES\s*=\s*new Set<QuotaProviderType>\s*\(\s*\['
+        rf'(?P<entries>(?:[\s,]|{comment}|{literal})*)\]\s*\)\s*;', text, re.MULTILINE)
+    if not quota_set:
+        raise RuntimeError(f'Quota provider set not found in {path}')
+    entries = quota_set['entries']
+    members = [token for token in re.finditer(rf'{comment}|(?P<literal>{literal})', entries) if token['literal']]
+    if not any(token.group()[1:-1] == 'gemini-cli' for token in members):
+        anchors = [token for token in members if token.group()[1:-1] == 'codex']
+        if len(anchors) != 1:
+            raise RuntimeError(f'Expected one Codex entry in the quota provider set in {path}')
+        codex = anchors[0]
+        quote = codex.group()[0]
+        pos = quota_set.start('entries') + codex.end()
+        # Keep a trailing Codex line comment on its original entry.
+        line_end = re.match(r'[ \t]*,[ \t]*(?://[^\n]*)?\n', text[pos:])
+        if line_end:
+            pos += line_end.end()
+            line_start = text.rfind('\n', 0, quota_set.start('entries') + codex.start()) + 1
+            indent = re.match(r'[ \t]*', text[line_start:]).group() or re.match(r'[ \t]*', text[pos:]).group()
+            addition = f'{indent}{quote}gemini-cli{quote},\n'
+        else:
+            addition = f', {quote}gemini-cli{quote}'
+        write(path, text[:pos] + addition + text[pos:])
+
     quota_section_path = target / 'src/features/authFiles/components/AuthFileQuotaSection.tsx'
     replace_once(
         quota_section_path,
@@ -2291,27 +2289,6 @@ def patch_auth_files_page_sorting_latest(target: Path) -> None:
     replace_once(page_path, '          sortMode={sortMode}\n', '          sortMode={effectiveSortMode}\n')
 
 
-def patch_cooldown_hint_test(target: Path) -> None:
-    # Upstream compares raw translation text to escaped HTML. The English
-    # apostrophe fails only when another test selected English first. Preserve
-    # the assertion and compare the actual HTML representation instead.
-    replace_once(
-        target / 'tests/authFileCooldowns.test.ts',
-        "expect(available).toContain(i18n.t('auth_files.cooldown_reset_hint'));",
-        "expect(available).toContain(Bun.escapeHTML(i18n.t('auth_files.cooldown_reset_hint')));",
-    )
-
-
-def patch_claude_usage_test_contract(target: Path) -> None:
-    # This fixture supplies an explicit status; include Pro's required metadata
-    # without weakening the upstream strict raw-response equality assertion.
-    replace_once(
-        target / 'tests/claudeOAuthUsage.test.ts',
-        'const result = (statusCode: number, body: unknown): ApiCallResult => ({\n  statusCode,\n',
-        'const result = (statusCode: number, body: unknown): ApiCallResult => ({\n  statusCode,\n  hasStatusCode: true,\n',
-    )
-
-
 def main() -> None:
     if len(sys.argv) > 2:
         raise SystemExit('Usage: apply_customizations.py [target_dir]')
@@ -2322,7 +2299,6 @@ def main() -> None:
         raise SystemExit(f'Overlay directory not found: {OVERLAY_DIR}')
 
     copy_overlay(target)
-    patch_cooldown_hint_test(target)
     patch_modal_focus_restore(target)
     patch_modal_lifecycle(target)
     patch_sheet_lifecycle(target)
@@ -2335,7 +2311,6 @@ def main() -> None:
     patch_quota_store(target)
     patch_quota_constants(target)
     patch_api_call_executor_contract(target)
-    patch_claude_usage_test_contract(target)
     patch_codex_account_id_resolver(target)
     patch_quota_provider_model_latest(target)
     patch_quota_success_timestamps(target)

@@ -28,7 +28,7 @@ beforeEach(() => {
   request = spyOn(apiCallApi, 'request').mockImplementation(async () => {
     const response = responses.shift();
     if (!response) throw new Error('fixture response exhausted');
-    return { ...response, hasStatusCode: true, header: {}, bodyText: JSON.stringify(response.body) };
+    return { ...response, header: {}, bodyText: JSON.stringify(response.body) };
   });
   subscription = spyOn(antigravitySubscriptionApi, 'get').mockResolvedValue(oldQuota.subscription);
 });

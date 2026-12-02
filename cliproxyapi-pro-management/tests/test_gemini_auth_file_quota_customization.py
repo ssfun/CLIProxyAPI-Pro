@@ -64,6 +64,32 @@ class GeminiAuthFileQuotaCustomizationTest(unittest.TestCase):
     def setUp(self) -> None:
         CUSTOMIZATIONS._writes.clear()
 
+    def test_quota_members_are_recognized_across_layouts_and_comments(self) -> None:
+        cases = [
+            ("['codex', 'xai']", "['codex', 'gemini-cli', 'xai']"),
+            ("[\n  'codex', // previously lacked 'gemini-cli'\n  'xai',\n]",
+             "[\n  'codex', // previously lacked 'gemini-cli'\n  'gemini-cli',\n  'xai',\n]"),
+            ('[\n  "codex",\n  "gemini-cli", // OAuth quota\n]', None),
+            ("['codex', /* upstream list ]); */ 'gemini-cli']", None),
+        ]
+        for upstream, expected in cases:
+            with self.subTest(upstream=upstream), tempfile.TemporaryDirectory() as directory:
+                target = Path(directory)
+                path = target / 'src/features/authFiles/constants.ts'
+                card = path.parent / 'components/AuthFileQuotaSection.tsx'
+                card.parent.mkdir(parents=True)
+                card.write_text(QUOTA_SECTION_SOURCE)
+                start = CONSTANTS_SOURCE.index('([', CONSTANTS_SOURCE.index('export const QUOTA_PROVIDER_TYPES')) + 1
+                end = CONSTANTS_SOURCE.index(']);', start) + 1
+                path.write_text(CONSTANTS_SOURCE[:start] + upstream + CONSTANTS_SOURCE[end:])
+                CUSTOMIZATIONS.patch_auth_files_gemini_quota_latest(target)
+                CUSTOMIZATIONS.flush_writes()
+                first = path.read_text()
+                self.assertIn('new Set<QuotaProviderType>(' + (expected or upstream) + ');', first)
+                CUSTOMIZATIONS.patch_auth_files_gemini_quota_latest(target)
+                CUSTOMIZATIONS.flush_writes()
+                self.assertEqual(first, path.read_text())
+
     def test_wires_gemini_quota_into_auth_file_cards(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir)
@@ -78,7 +104,8 @@ class GeminiAuthFileQuotaCustomizationTest(unittest.TestCase):
             constants = (target / 'src/features/authFiles/constants.ts').read_text()
             section = (components / 'AuthFileQuotaSection.tsx').read_text()
             self.assertIn("'gemini-cli' | 'devin'", constants)
-            self.assertEqual(constants.count("  'gemini-cli',"), 2)
+            self.assertEqual(constants.count("  'gemini-cli',"), 1)
+            self.assertEqual(constants.split('AUTH_FILE_MANUAL_REFRESH_PROVIDERS', 1)[1], CONSTANTS_SOURCE.split('AUTH_FILE_MANUAL_REFRESH_PROVIDERS', 1)[1])
             self.assertIn('state.geminiCliQuota[cacheKey]', section)
 
             CUSTOMIZATIONS.patch_auth_files_gemini_quota_latest(target)
@@ -100,7 +127,8 @@ class GeminiAuthFileQuotaCustomizationTest(unittest.TestCase):
             constants = (target / 'src/features/authFiles/constants.ts').read_text()
             self.assertIn("'codex' | 'gemini-cli' | 'devin'", constants)
             self.assertIn("| 'meta';", constants)
-            self.assertEqual(constants.count("  'gemini-cli',"), 2)
+            self.assertEqual(constants.count("  'gemini-cli',"), 1)
+            self.assertEqual(constants.split('AUTH_FILE_MANUAL_REFRESH_PROVIDERS', 1)[1], CONSTANTS_SOURCE_WITH_META.split('AUTH_FILE_MANUAL_REFRESH_PROVIDERS', 1)[1])
 
             CUSTOMIZATIONS.patch_auth_files_gemini_quota_latest(target)
             CUSTOMIZATIONS.flush_writes()

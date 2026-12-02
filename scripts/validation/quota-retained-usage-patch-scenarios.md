@@ -28,13 +28,11 @@ Final commands and exact inputs are retained with the task's validation logs.
 
 ## Additional failure exposed by the complete validator
 
-The upstream `claudeOAuthUsage.test.ts` raw API-call equality assertion passes
-on clean v1.26.4, but fails on the generated tree because Pro already adds the
-required `ApiCallResult.hasStatusCode` field. Its typed `result(statusCode, body)`
-fixture must include `hasStatusCode: true` for its explicit numeric statuses.
-Keep strict equality and the authenticated route, status, body and error-message
-assertions; do not drop the production metadata or weaken the test to a subset.
-This fixture adaptation adds one reviewed upstream test file to the patch surface.
+On Management v1.26.4, Pro added a required `ApiCallResult.hasStatusCode`
+field and had to adapt the upstream Claude fixture to preserve strict equality.
+Management v1.29.2 and v1.29.3 use the upstream fixture directly. The Pro
+helper normalizes camel- and snake-case status and header fields and returns
+`xaiCliQuotaSource` when present. The native test verifies the raw result.
 
 ## v1.26.6 multiline Claude plan regression
 

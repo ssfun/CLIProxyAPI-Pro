@@ -32,7 +32,6 @@ const result = (
   header: Record<string, string[]> = {}
 ): ApiCallResult => ({
   statusCode,
-  hasStatusCode: true,
   header,
   bodyText: body === null ? '' : typeof body === 'string' ? body : JSON.stringify(body),
   body,

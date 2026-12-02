@@ -198,10 +198,9 @@ leaves the modified-file manifest, reducing the exact generator surface to 101
 files. Native validation requires all eight selected tests and fourteen named
 subtests, including local and Home atomic clearing, cache resurrection, failed
 or unsupported CAS, concurrent refresh, and HTTP execute/stream top-up recovery.
-The legacy observation overlay remains available only for its recognized layout.
-Missing, skipped, or failed required outcomes are fatal. The obsolete refresh
-fixture is bypassed only after verifying the native scoped key at all three
-barriers. See the credits recovery scenario document for commands and receipts.
+Missing, skipped, or failed required outcomes are fatal. The runner executes
+the native scoped refresh tests directly. The credits recovery scenario document
+lists the required outcomes and receipt format.
 
 The WebRTC loopback test fixture checks the native mediaRelayFactory interface's
 concrete Pion implementation before configuring its two relay APIs. Both peer
@@ -260,11 +259,10 @@ retains its existing lifecycle tests. The remaining Pro hooks can retire when
 native behavior covers equivalent empty-stream failures and final model audit.
 
 Native credits recovery already owns its conditional local and Home updates.
-Do not generate the obsolete Pro CAS helper for either recognized native
-layout; retain it only for the legacy unconditional-clear adapter. This avoids
-binding unused Pro code to the upstream cache's internal representation. Native
-credits code remains byte-for-byte upstream. The native v8.1.8 gate keeps its 22
-required outcomes. The v8.1.9 gate requires 39, retaining concurrent balance
+The generator checks the scoped clear and Home dispatch before publishing its
+writes. Preflight and the HTTP gate inspect `clearAntigravityCreditsFailureState`
+for legacy or partial cleanup. The native credits files remain byte-for-byte upstream.
+The v8.1.8 gate keeps its 22 required outcomes. The v8.1.9 gate requires 41, retaining concurrent balance
 refresh protection and adding expired-hint recovery, explicit paid execution
 admission, and terminal quota-denial isolation. Real HTTP tests cover both
 Execute and ExecuteStream: disabled, permanent, forced, and non-quota states
@@ -274,9 +272,10 @@ automatically retrying with credits or sending the request to another account.
 The old switched-variant automatic-fallback expectation conflicts with this
 native terminal-denial rule and remains in the full upstream baseline suite,
 rather than defining the strict recovery contract. The top-up test requires an
-active model cooldown to remain effective after balance refresh; the obsolete
-refresh fixture is omitted only after verifying this known native test layout
-and its scoped wait.
+active model cooldown to remain effective after balance refresh. A test-only
+overlay records the actual post-top-up Manager call in each mode and checks the
+balance, denial, and inference HTTP count. Both native profiles exercise their
+own scoped waits.
 
 The new per-turn WebSocket caller scope and continuation/Fusion routing stay
 native. Existing API key policy, Home authorization, effective model preparation,
@@ -305,3 +304,26 @@ The measured bottlenecks, comparison evidence, and deferred checkpoint reuse
 are documented in `scripts/validation/actions-performance.md`. CI source
 provenance, publication freshness, and complete-artifact requirements remain
 mandatory when evaluating further performance changes.
+
+### Core v8.1.11 and Management v1.29.3 patch ownership
+
+Core v8.1.8 through v8.1.11 modify 98 native files. Claude boolean metadata
+reads, the Codex frame `Retry-After` parser, and API-key routing helpers live
+in same-package Pro files. Codex HTTP and WebSocket execution paths observe
+the final request model and the compact response model where applicable.
+The WebSocket error-frame assertion still checks explicit frame-level retry
+precedence. Upstream tests own upload synchronization and Responses interrupt
+cancellation. Keep both plugin stream delivery layouts while v8.1.8 is covered.
+
+The standard HTTP client resolves its explicit and empty fallback settings
+from one runtime proxy generation. An unusable explicit setting falls through
+to the context transport, then to the captured empty setting. Exercise a
+generation change at the context lookup with
+`go test -count=1 -run '^TestRuntimeProxyPoolHTTP' ./internal/runtime/executor/helps`
+on the generated Core tree.
+
+Management v1.29.2 and v1.29.3 modify 37 native files. Gemini CLI extends the
+quota provider type, quota set, and card cache lookup. The native manual-refresh
+provider set and predicate govern refresh eligibility. The Claude raw API-call
+equality test runs directly against the Pro helper. The older auth-file search
+branch still serves v1.29.2.

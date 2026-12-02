@@ -186,3 +186,66 @@ func TestRuntimeProxyPoolHTTP(t *testing.T) {
 		})
 	}
 }
+
+// Switch the override exactly when the standard client looks for its context
+// transport, after resolving the explicit route and before selecting a fallback.
+type switchProxyOnTransportLookup struct {
+	context.Context
+	switchProxy func()
+}
+
+func (c *switchProxyOnTransportLookup) Value(key any) any {
+	if key == "cliproxy.roundtripper" && c.switchProxy != nil {
+		c.switchProxy()
+		c.switchProxy = nil
+	}
+	return c.Context.Value(key)
+}
+
+func TestRuntimeProxyPoolHTTPFallbackSnapshot(t *testing.T) {
+	serve := func(label string) *httptest.Server {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, label)
+		}))
+		t.Cleanup(server.Close)
+		return server
+	}
+	target, oldProxy, newProxy := serve("direct"), serve("old proxy"), serve("new proxy")
+	for _, tc := range []struct {
+		name, explicit, initial string
+		inject                  bool
+		want                    string
+	}{
+		{"empty starts direct", "", "", false, "direct"},
+		{"invalid falls back to original direct route", "invalid://proxy", "", false, "direct"},
+		{"invalid falls back to original proxy", "invalid://proxy", oldProxy.URL, false, "old proxy"},
+		{"context transport precedes fallback", "invalid://proxy", oldProxy.URL, true, "direct"},
+		{"explicit proxy precedes context transport", oldProxy.URL, "", true, "old proxy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proxyutil.SetRuntimeProxyOverride("", tc.initial)
+			t.Cleanup(proxyutil.ClearRuntimeProxyOverride)
+			t.Cleanup(ResetProxyTransports)
+			base := context.Background()
+			if tc.inject {
+				base = context.WithValue(base, "cliproxy.roundtripper", target.Client().Transport)
+			}
+			ctx := &switchProxyOnTransportLookup{base, func() { proxyutil.SetRuntimeProxyOverride("", newProxy.URL) }}
+			auth := &cliproxyauth.Auth{ID: "fallback", ProxyURL: tc.explicit, ProxyConnectionPool: &cliproxyauth.ProxyConnectionPoolOverride{}}
+			client := NewProxyAwareHTTPClient(ctx, nil, auth, 2*time.Second)
+			defer client.CloseIdleConnections()
+			if switched := ctx.switchProxy == nil; switched != (tc.explicit != oldProxy.URL) {
+				t.Fatalf("context transport lookup = %t", switched)
+			}
+			response, err := client.Get(target.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			body, err := io.ReadAll(response.Body)
+			if err != nil || string(body) != tc.want {
+				t.Fatalf("HTTP route = %q, err = %v, want %q", body, err, tc.want)
+			}
+		})
+	}
+}

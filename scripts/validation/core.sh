@@ -56,6 +56,7 @@ build_tmp="$(mktemp -d "${TMPDIR:-/tmp}/cliproxyapi-pro-core-build.XXXXXX")"
 rm -f "${baseline_test_log}" "${summary_file}"
 
 baseline_root=""
+validation_complete=0
 render_summary() {
   local args=(
     "${repo_root}/scripts/validation/summarize_core_validation.py"
@@ -74,6 +75,10 @@ render_summary() {
 cleanup() {
   local status=$?
   trap - EXIT
+  # Bash 3.2 can enter EXIT with status 0 after a nounset expansion aborts.
+  if [[ "${status}" -eq 0 && "${validation_complete}" -eq 0 ]]; then
+    status=1
+  fi
   if [[ -n "${baseline_root}" ]]; then
     git -C "${upstream_root}" worktree remove --force "${baseline_root}" >/dev/null 2>&1 || true
   fi
@@ -257,44 +262,9 @@ apply_validation_fixture_adjustments() {
   local fixture_name
   local fixture_patch
   # Change test setup only, identically for candidate and baseline.
-  for fixture_name in antigravity_credits_refresh_scope codex_live_media_loopback auth_manager_initialization home_heartbeat_failover_wait pluginhost_unused_once targeted_oauth_waiter_cleanup; do
+  for fixture_name in codex_live_media_loopback auth_manager_initialization home_heartbeat_failover_wait pluginhost_unused_once targeted_oauth_waiter_cleanup; do
     fixture_patch="${repo_root}/scripts/validation/fixtures/${fixture_name}.patch"
     if git -C "${source_root}" apply --reverse --check "${fixture_patch}" >/dev/null 2>&1; then
-      continue
-    fi
-    if [[ "${fixture_name}" == "antigravity_credits_refresh_scope" ]] && \
-      python3 - "${source_root}/internal/runtime/executor/antigravity_executor_credits_test.go" <<'PY'
-from pathlib import Path
-import sys
-
-source = Path(sys.argv[1]).read_text()
-legacy_marker = 'func TestAntigravityManagerExecuteAndStream_ToppedUpCreditsRecoverDuringQuotaCooldown(t *testing.T) {\n'
-current_marker = 'func TestAntigravityManagerExecuteAndStream_ToppedUpCreditsDoNotBypassQuotaCooldown(t *testing.T) {\n'
-layout = (source.count(legacy_marker), source.count(current_marker))
-if layout not in ((1, 0), (0, 1)):
-    raise SystemExit(1)
-marker = legacy_marker if layout == (1, 0) else current_marker
-body = source.split(marker, 1)[1].split('\nfunc ', 1)[0]
-# v8.1.8 waits at three refresh barriers. v8.1.9 keeps one initial wait, then
-# refreshes balance independently and verifies that active cooldown still wins.
-# A missing legacy anchor alone is not evidence that the fixture is obsolete.
-native_scoped = (
-    body.count('refreshKey := antigravityCreditsRefreshKey(registered)') == 1
-    and body.count('antigravityCreditsHintRefreshByID.Load(refreshKey)') == (3 if layout == (1, 0) else 1)
-    and 'antigravityCreditsHintRefreshByID.Load(authID)' not in body
-)
-if layout == (0, 1):
-    native_scoped = native_scoped and all(body.count(anchor) == count for anchor, count in (
-        ('exec.updateAntigravityCreditsBalance(context.Background(), registered, "token")', 1),
-        ('if loadCodeAssistCalls.Load() != callsBeforeTopUp+1 {', 1),
-        ('if errRun := run(context.Background()); errRun == nil ||\n'
-         '\t\t\t\t!strings.Contains(errRun.Error(), "model_cooldown") || !strings.Contains(errRun.Error(), "Insufficient Google One AI credits balance.") {', 1),
-        ('if got := generateCalls.Load(); got != 1 {', 2),
-    ))
-raise SystemExit(0 if native_scoped else 1)
-PY
-    then
-      echo "Using native scoped credits-refresh fixture"
       continue
     fi
     if ! git -C "${source_root}" apply --check "${fixture_patch}"; then
@@ -340,18 +310,18 @@ run_upstream_test_groups() {
   local result=0
   local saw_test_failure=0
   local saw_command_failure=0
-  local packages=("${native_test_packages[@]}")
+  local packages=()
   : >"${aggregate_log}"
   if [[ -n "${selection_file}" ]]; then
     [[ "${include_pro_packages}" == "0" && -s "${selection_file}" ]] || return 2
-    local selected=()
     local package
-    for package in "${packages[@]}"; do
+    for package in "${native_test_packages[@]}"; do
       if grep -Fqx -- "${package}" "${selection_file}"; then
-        selected+=("${package}")
+        packages+=("${package}")
       fi
     done
-    packages=("${selected[@]}")
+  else
+    packages=("${native_test_packages[@]}")
   fi
 
   # Keep this list scoped to packages containing a modified upstream file or
@@ -489,3 +459,4 @@ fi
 if [[ "${VALIDATION_INSPECTION_E2E:-0}" == "1" ]]; then
   run_timed "inspection batch and internal audit HTTP E2E" run_inspection_e2e
 fi
+validation_complete=1

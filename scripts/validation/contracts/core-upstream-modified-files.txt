@@ -1,4 +1,4 @@
-# Reviewed against Core v8.1.9 / bdf40d5214b32a449547cca11cd53a1361ede83d.
+# Reviewed against Core v8.1.8 through v8.1.11 (52532d8f3d082d21360a192c6d76c8783847de97).
 cmd/server/main.go
 config.example.yaml
 go.mod
@@ -18,7 +18,6 @@ internal/api/server_reload.go
 internal/api/server_routes.go
 internal/api/server_test.go
 internal/api/server_tunnel_test.go
-internal/auth/claude/identity.go
 internal/auth/claude/utls_transport.go
 internal/client/codex/live/client_secret.go
 internal/client/codex/live/live.go
@@ -42,7 +41,6 @@ internal/runtime/executor/claude_executor_execute.go
 internal/runtime/executor/claude_executor_stream.go
 internal/runtime/executor/codex_executor_execute.go
 internal/runtime/executor/codex_executor_stream.go
-internal/runtime/executor/codex_executor_terminal.go
 internal/runtime/executor/codex_websockets_errors.go
 internal/runtime/executor/codex_websockets_execute.go
 internal/runtime/executor/codex_websockets_executor_test.go
@@ -62,7 +60,6 @@ sdk/api/handlers/handlers.go
 sdk/api/handlers/handlers_context.go
 sdk/api/handlers/handlers_execution.go
 sdk/api/handlers/handlers_interceptors.go
-sdk/api/handlers/handlers_routing.go
 sdk/api/handlers/handlers_stream.go
 sdk/api/handlers/openai/openai_handlers.go
 sdk/api/handlers/openai/openai_responses_websocket.go
