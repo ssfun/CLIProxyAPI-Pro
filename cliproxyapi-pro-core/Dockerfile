@@ -32,7 +32,7 @@ RUN set -eux; \
       echo "${PRO_MANAGEMENT_DIGEST#sha256:}  /tmp/pro-management.html" | sha256sum -c -; \
     fi
 
-FROM golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS builder
+FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS builder
 
 RUN set -eux; \
     apt-get update; \
