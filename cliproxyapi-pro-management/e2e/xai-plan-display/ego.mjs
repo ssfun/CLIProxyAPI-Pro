@@ -48,6 +48,9 @@ try {
       await page.selectOption('#scenario', scenario);
       state = await read();
       check(`${scenario}: single plan`, state.plans === 1, state);
+      if (scenario === 'official-free') {
+        check('official health preserves the free plan', state.text.includes('免费套餐') && state.text.includes('待探测'), state);
+      }
       if (scenario.startsWith('free')) {
         check(`${scenario}: token row retained`, state.text.includes('grok-4.5'), state.text);
         if (scenario === 'free') check('Free pending observation', state.text.includes('待探测'), state.text);

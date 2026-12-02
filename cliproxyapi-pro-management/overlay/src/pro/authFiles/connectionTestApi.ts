@@ -1,5 +1,5 @@
 import { apiClient } from '@/services/api/client';
-import { proApiClient } from '@/pro/shared/proManagementTransport';
+import { proApiClient, proConnectionConfig } from '@/pro/shared/proManagementTransport';
 
 export type AuthFileConnectionTestResponse = {
   success: boolean;
@@ -28,15 +28,15 @@ export const authFileConnectionApi = {
     const authIndexQuery = normalizedAuthIndex
       ? `&auth_index=${encodeURIComponent(normalizedAuthIndex)}`
       : '';
-    const revision = proApiClient.getConnectionRevision();
+    const config = proConnectionConfig();
     try {
-      const data = await apiClient.get<Record<string, unknown>>(
-        `/credentials/models?name=${encodeURIComponent(name)}${authIndexQuery}&purpose=connection-test`
+      const data = await apiClient.get<{ models?: AuthFileModel[] }>(
+        `/credentials/models?name=${encodeURIComponent(name)}${authIndexQuery}&purpose=connection-test`,
+        config
       );
-      const models = data.models ?? data['models'];
-      return Array.isArray(models) ? (models as AuthFileModel[]) : [];
+      return Array.isArray(data.models) ? data.models : [];
     } finally {
-      proApiClient.assertConnectionRevision(revision);
+      proApiClient.assertConnectionRevision(config.managementConnectionRevision);
     }
   },
 };

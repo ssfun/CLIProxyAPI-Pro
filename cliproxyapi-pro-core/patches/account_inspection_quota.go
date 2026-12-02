@@ -230,14 +230,7 @@ func observeAccountXAIQuota(ctx context.Context, account accountInspectionAccoun
 		Body:              []byte(result.Body),
 		ObservedAt:        observedAt,
 	})
-	var freeQuota map[string]any
-	if proquota.XAIHeadersStatus(result.StatusCode) {
-		freeQuota = proquota.XAIRateLimitSnapshot(result.Header, model, observedAt)
-	}
-	if proquota.XAIFreeQuotaExhausted([]byte(result.Body)) {
-		freeQuota = proquota.XAIExhaustedQuotaSnapshot([]byte(result.Body), model, observedAt)
-	}
-	return freeQuota
+	return proquota.XAIQuotaSnapshot(result.StatusCode, result.Header, []byte(result.Body), model, observedAt)
 }
 
 func xaiPlanTypeFromAccessToken(auth *coreauth.Auth) (string, bool) {

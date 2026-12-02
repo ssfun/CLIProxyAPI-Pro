@@ -8,7 +8,7 @@ type ProRequestConfig = AxiosRequestConfig & {
 };
 
 /** Bind a Pro operation using a native v8 endpoint to its initiating connection. */
-const proConnectionConfig = (config?: AxiosRequestConfig) => ({
+export const proConnectionConfig = (config?: AxiosRequestConfig) => ({
   ...config,
   managementConnectionRevision: apiClient.getConnectionRevision(),
 });

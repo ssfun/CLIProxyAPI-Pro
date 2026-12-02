@@ -1,4 +1,5 @@
 import type { XaiBillingSummary, XaiFreeQuotaSummary } from '@/types';
+import { isRecord } from '@/utils/helpers';
 import { XAI_SUPERGROK_LIMIT_CENTS, XAI_SUPERGROK_HEAVY_LIMIT_CENTS } from '@/features/quota/cardTier';
 
 export const XAI_FREE_QUOTA_PROBE_URL = 'https://cli-chat-proxy.grok.com/v1/responses';
@@ -119,44 +120,68 @@ const probeHeaderNumber = (
   return Number.isFinite(value) && value >= 0 ? value : null;
 };
 
-const probeBodyText = (response: XaiFreeQuotaProbeResponse): string => {
-  if (response.bodyText) return response.bodyText;
-  if (typeof response.body === 'string') return response.body;
-  try {
-    return response.body == null ? '' : JSON.stringify(response.body);
-  } catch {
-    return '';
-  }
-};
+const exhaustedMessage = /subscription:free-usage-exhausted|used all the included free usage/i;
 
-const probeBodyModel = (response: XaiFreeQuotaProbeResponse, text: string): string | undefined => {
-  if (response.body && typeof response.body === 'object' && !Array.isArray(response.body)) {
-    const model = (response.body as Record<string, unknown>).model;
-    if (typeof model === 'string' && model.trim()) return model.trim();
+function exhaustionDiagnostic(value: unknown, failed: boolean): { message: string; model?: string } | null {
+  if (typeof value === 'string') return failed && exhaustedMessage.test(value) ? { message: value } : null;
+  if (!isRecord(value)) return null;
+  const event = value.type;
+  if (typeof event === 'string' && event.startsWith('response.') && event !== 'response.failed') return null;
+  const record = event === 'response.failed' && isRecord(value.response) ? value.response : value;
+  const hasErrorCode = typeof record.code === 'string' && record.code.toLowerCase() === 'subscription:free-usage-exhausted';
+  if (!failed && record.error == null && event !== 'error' && event !== 'response.failed' &&
+      record.status !== 'failed' && !hasErrorCode) return null;
+  const detail = isRecord(record.error) ? record.error : undefined;
+  const message = [record.code, detail?.code, detail?.message, record.error, record.message]
+    .filter((field) => typeof field === 'string').join(' ');
+  if (!exhaustedMessage.test(message)) return null;
+  const model = [detail?.model, record.model].find((field): field is string => typeof field === 'string' && Boolean(field.trim()));
+  return { message, model: model?.trim() };
+}
+
+function probeExhaustion(response: XaiFreeQuotaProbeResponse) {
+  const failed = response.statusCode >= 400 && response.statusCode < 600;
+  const body = response.body ?? response.bodyText;
+  if (typeof body !== 'string') return exhaustionDiagnostic(body, failed);
+  const text = body.trim();
+  if (/^(?:data:|event:|id:|retry:|:)/.test(text)) {
+    for (const frame of text.split(/\r?\n\r?\n/)) {
+      const data = frame.split(/\r?\n/).filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5)).join('\n');
+      const errorEvent = /^event:\s*(?:error|response\.failed)\s*$/m.test(frame);
+      try {
+        const diagnostic = exhaustionDiagnostic(JSON.parse(data), errorEvent);
+        if (diagnostic) return diagnostic;
+      } catch { /* Ignore non-JSON stream data, including [DONE]. */ }
+    }
+    return null;
   }
-  return text.match(/for\s+model\s+([a-z0-9._-]+)/i)?.[1]?.replace(/[.,;:!?]+$/, '');
-};
+  if (text.startsWith('{') || text.startsWith('[') || text.startsWith('"')) {
+    try {
+      return exhaustionDiagnostic(JSON.parse(text), failed);
+    } catch {
+      return null;
+    }
+  }
+  return exhaustionDiagnostic(text, failed);
+}
 
 export const parseXaiFreeQuotaProbe = (
   response: XaiFreeQuotaProbeResponse,
   fallbackModel: string,
   observedAt = Date.now()
 ): XaiFreeQuotaSummary | null => {
-  const text = probeBodyText(response);
-  const lower = text.toLowerCase();
-  const exhausted =
-    lower.includes('subscription:free-usage-exhausted') ||
-    lower.includes('used all the included free usage');
-
-  if (exhausted) {
+  const error = probeExhaustion(response);
+  if (error) {
+    const messageModel = error.message.match(/for\s+model\s+([a-z0-9._-]+)/i)?.[1]?.replace(/[.,;:!?]+$/, '');
     const snapshot: XaiFreeQuotaSummary = {
       source: 'free_usage_exhausted',
       windowKind: 'rolling_24h',
       observedAt,
       exhausted: true,
-      model: probeBodyModel(response, text) ?? fallbackModel,
+      model: error.model ?? messageModel ?? fallbackModel,
     };
-    const usage = text.match(/tokens\s*\(actual\/limit\)\s*:\s*([0-9]+)\s*\/\s*([0-9]+)/i);
+    const usage = error.message.match(/tokens\s*\(actual\/limit\)\s*:\s*([0-9]+)\s*\/\s*([0-9]+)/i);
     if (usage) {
       const usedTokens = Number(usage[1]);
       const limitTokens = Number(usage[2]);

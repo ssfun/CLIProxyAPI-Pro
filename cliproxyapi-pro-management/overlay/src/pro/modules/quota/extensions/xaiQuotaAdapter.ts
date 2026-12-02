@@ -76,12 +76,15 @@ async function requestXaiFreeQuota(authIndex: string, t: TFunction) {
     },
     { timeout: REQUEST_TIMEOUT_MS }
   );
-  if (result.xaiCliQuotaSource === false) throw new Error(t('xai_quota.empty_data'));
-  const quota = parseXaiFreeQuotaProbe(result, XAI_PAID_HEALTH_MODEL);
-  if (quota) return quota;
+  if (result.xaiCliQuotaSource === true) {
+    const quota = parseXaiFreeQuotaProbe(result, XAI_PAID_HEALTH_MODEL);
+    if (quota) return quota;
+  }
   if (result.statusCode < 200 || result.statusCode >= 300) {
     throw createStatusError(getApiCallErrorMessage(result), result.statusCode);
   }
+  // Older Core versions cannot attest the final origin after a redirect.
+  if (result.xaiCliQuotaSource !== true) return undefined;
   throw new Error(t('xai_quota.empty_data'));
 }
 
@@ -101,23 +104,16 @@ async function fetchProXaiQuota(file: AuthFileItem, t: TFunction): Promise<XaiQu
   };
   const authIndex = normalizeAuthIndex(file.auth_index ?? file.authIndex);
   const routedFile = xaiFileWithEffectiveRoute(file);
-  if (authIndex && routedFile.using_api === true) {
-    const billing = await requestXaiPaidHealth(authIndex);
-    return observed(mergeXaiBillingRuntimeState(billing, previous));
-  }
-
-  const billing = await XAI_CONFIG.fetchQuota(routedFile, t);
-  if (billing.mode === 'paid-health') {
-    return observed(mergeXaiBillingRuntimeState(billing, previous));
-  }
+  const billing = authIndex && routedFile.using_api === true
+    ? await requestXaiPaidHealth(authIndex)
+    : await XAI_CONFIG.fetchQuota(routedFile, t);
 
   const planType =
     normalizeXaiPlanType(file.plan_type ?? file.planType) ??
+    billing.planType ??
     resolveXaiPlanType(billing.monthlyLimitCents, isXaiMonthlyBillingKnown(billing));
   const merged = mergeXaiBillingRuntimeState({ ...billing, planType }, previous);
-  if (planType !== 'free') return observed(merged);
-
-  if (!authIndex) return observed(merged);
+  if (billing.mode === 'paid-health' || planType !== 'free' || !authIndex) return observed(merged);
   proApiClient.assertConnectionRevision(revision);
   const freeQuota = await requestXaiFreeQuota(authIndex, t);
   return observed({ ...merged, freeQuota });

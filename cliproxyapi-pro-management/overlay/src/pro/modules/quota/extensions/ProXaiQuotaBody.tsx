@@ -4,7 +4,7 @@ import { XaiQuotaBody } from '@/features/quota/providers/xai/XaiQuotaBody';
 import { XAI_SUPERGROK_LIMIT_CENTS, XAI_SUPERGROK_HEAVY_LIMIT_CENTS } from '@/features/quota/cardTier';
 import { QuotaMeter } from '@/features/quota/components/QuotaMeter';
 import type { QuotaBodyProps } from '@/features/quota/types';
-import { XAI_PAID_HEALTH_MODEL } from '@/utils/quota';
+import { XAI_PAID_HEALTH_MODEL, resolveXaiSubscriptionPlan } from '@/utils/quota';
 import {
   isXaiMonthlyBillingKnown,
   resolveXaiPlanType,
@@ -19,6 +19,12 @@ export function ProXaiQuotaBody(props: QuotaBodyProps<XaiQuotaState>) {
     ? resolveXaiPlanType(billing.monthlyLimitCents, isXaiMonthlyBillingKnown(billing))
     : undefined;
   const planType = billing?.planType ?? monthlyPlanType;
+  let nativeQuota = quota;
+  if (billing?.mode === 'paid-health' && !billing.planLabel && planType && planType !== 'paid') {
+    const planLabel = t(`xai_quota.plan_${planType.replace(/-/g, '_')}`);
+    const planTier = resolveXaiSubscriptionPlan(planType, null)?.tier;
+    nativeQuota = { ...quota, billing: { ...billing, planLabel, planTier } };
+  }
   // The upstream body prefers the enriched subscription label, then its two
   // monthly-limit plans. Only render a fallback when that body has no plan.
   const nativePlanRendered =
@@ -78,7 +84,7 @@ export function ProXaiQuotaBody(props: QuotaBodyProps<XaiQuotaState>) {
           <QuotaMeter percent={remaining} classes={classes} index={0} />
         </div>
       )}
-      <XaiQuotaBody {...props} />
+      <XaiQuotaBody {...props} quota={nativeQuota} />
     </>
   );
 }

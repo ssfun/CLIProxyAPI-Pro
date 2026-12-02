@@ -264,6 +264,16 @@ GEMINI_CLI_LOCALE_KEYS = {
     },
 }
 
+XAI_HEALTH_MESSAGE = {
+    'en.json': 'Official API chat is available. This health check does not report quota totals.',
+    'ru.json': 'Чат официального API доступен. Эта проверка не возвращает общий объём квоты.',
+    'zh-CN.json': '官方 API 对话可用。本次健康检查未返回额度总量。',
+    'zh-TW.json': '官方 API 對話可用。本次健康檢查未回傳配額總量。',
+    'vi.json': 'API trò chuyện chính thức đang hoạt động. Lần kiểm tra này không cung cấp tổng hạn mức.',
+    'ko.json': '공식 API 채팅을 사용할 수 있습니다. 이 상태 확인에서는 총 할당량을 제공하지 않습니다.',
+    'tr.json': 'Resmî API sohbeti kullanılabilir. Bu durum denetimi toplam kotayı bildirmez.',
+}
+
 XAI_QUOTA_LOCALE_KEYS = {
     'en.json': {
         'plan_free': 'Free',
@@ -1816,6 +1826,7 @@ def patch_locales(target: Path) -> None:
         data.setdefault('xai_quota', {}).update(
             XAI_QUOTA_LOCALE_KEYS.get(locale_name, XAI_QUOTA_LOCALE_KEYS['en.json'])
         )
+        data['xai_quota']['paid_health'] = XAI_HEALTH_MESSAGE[locale_name]
         data.setdefault('system_info', {}).update(
             MANAGEMENT_UPDATE_LOCALE_KEYS.get(
                 locale_name,
@@ -1833,6 +1844,7 @@ def patch_locales(target: Path) -> None:
         for key in ('show_key', 'hide_key'):
             generated['tr']['login'][key] = upstream_turkish['login'][key]
         generated['tr']['login']['self_usage_link'] = 'API anahtarı kullanımı'
+        generated['tr']['xai_quota']['paid_health'] = XAI_HEALTH_MESSAGE['tr.json']
     write(
         target / 'src/pro/locales.generated.json',
         json.dumps(generated, ensure_ascii=False, indent=2) + '\n',

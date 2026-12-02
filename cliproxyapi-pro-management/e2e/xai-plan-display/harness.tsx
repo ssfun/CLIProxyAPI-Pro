@@ -58,6 +58,7 @@ const cases: Record<string, XaiBillingSummary> = {
   heavy: { ...base, planType: 'supergrok-heavy', monthlyLimitCents: 150000 },
   mismatch: { ...base, planType: 'x-premium-plus', monthlyLimitCents: 15000 },
   official: { ...base, mode: 'paid-health', planType: 'paid', planLabel: 'Official API' },
+  'official-free': { ...base, mode: 'paid-health', planType: 'free' },
 };
 for (const planType of ['x-basic', 'x-premium', 'x-premium-plus', 'supergrok-lite', 'supergrok', 'supergrok-heavy', 'paid-unknown'] as const) {
   cases[`enriched-${planType}`] = { ...base, planType, planLabel: `Native ${planType}` };

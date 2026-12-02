@@ -655,6 +655,16 @@ replace_once(
 )
 
 file_token_store = ROOT / 'sdk/auth/filestore.go'
+insert_before(
+    file_token_store,
+    '\tcliproxyauth.ApplyCustomHeadersFromMetadata(auth)\n\treturn []*cliproxyauth.Auth{auth}, nil',
+    '''	// Classify native xAI credential files the same way as the file watcher.
+	if strings.EqualFold(provider, "xai") && auth.AuthKind() != cliproxyauth.AuthKindAPIKey {
+		auth.Attributes[cliproxyauth.AttributeAuthKind] = cliproxyauth.AuthKindOAuth
+	}
+''',
+    'auth.Attributes[cliproxyauth.AttributeAuthKind] = cliproxyauth.AuthKindOAuth',
+)
 replace_once(
     file_token_store,
     '''	path, err := s.resolveAuthPath(auth)

@@ -221,6 +221,8 @@ func TestXAIRoutedExecutorHTTPAndSQLite(t *testing.T) {
 		{name: "image", format: "openai-image", wantURL: cli + "/images/generations", response: `{"created":1,"data":[{"b64_json":"AA=="}]}`, wantSource: "rate_limit_headers"},
 		{name: "speech", format: "openai-speech", wantURL: api + "/tts", response: "audio"},
 		{name: "compact", alt: "responses/compact", wantURL: api + "/responses/compact", response: `{"id":"r","object":"response.compaction","output":[]}`},
+		{name: "compact quotes exhaustion", alt: "responses/compact", wantURL: api + "/responses/compact", response: `{"id":"r","object":"response.compaction","output":[{"type":"message","content":[{"type":"output_text","text":"used all the included free usage"}]}]}`},
+		{name: "CLI stream quotes exhaustion", stream: true, wantURL: cli + "/responses", response: "data: {\"type\":\"response.output_text.delta\",\"delta\":\"subscription:free-usage-exhausted\"}\n\n" + completed, wantSource: "rate_limit_headers"},
 		{name: "compact exhausted", alt: "responses/compact", wantURL: api + "/responses/compact", exhausted: true, wantSource: "free_usage_exhausted"},
 		{name: "official account", official: true, wantURL: api + "/responses", response: completed},
 		{name: "custom gateway", base: "https://gateway.test/v1", wantURL: "https://gateway.test/v1/responses", response: completed},
@@ -315,6 +317,7 @@ func TestXAIWebsocketRetryQuotaSource(t *testing.T) {
 	cfg := &config.Config{}
 	headers := http.Header{"X-Ratelimit-Limit-Tokens": {"100"}, "X-Ratelimit-Remaining-Tokens": {"65"}}
 	helps.RecordAPIWebsocketHandshake(ctx, cfg, 101, headers)
+	helps.AppendAPIWebsocketResponse(ctx, cfg, []byte(`{"type":"response.output_text.delta","delta":"subscription:free-usage-exhausted"}`))
 	if _, found, err := embeddedusage.GetXAIQuotaState(ctx, auth.FileName); err != nil || found {
 		t.Fatalf("official handshake entered free quota: found=%v err=%v", found, err)
 	}
@@ -328,5 +331,10 @@ func TestXAIWebsocketRetryQuotaSource(t *testing.T) {
 	free, _ := billing["freeQuota"].(map[string]any)
 	if free["exhausted"] != true {
 		t.Fatalf("exhaustion=%v", free)
+	}
+	helps.AppendAPIWebsocketResponse(ctx, cfg, []byte(`{"type":"error","error":{"code":"subscription:free-usage-exhausted","message":"tokens (actual/limit): 300/300"}}`))
+	state, _, err = embeddedusage.GetXAIQuotaState(ctx, auth.FileName)
+	if err != nil || state["billing"].(map[string]any)["freeQuota"].(map[string]any)["limitTokens"] != float64(300) {
+		t.Fatalf("WebSocket error frame: %v %v", state, err)
 	}
 }

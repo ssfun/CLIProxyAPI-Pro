@@ -138,7 +138,9 @@ func xaiRateLimitSnapshot(header http.Header, model string, observedAt time.Time
 }
 
 func xaiExhaustedQuotaSnapshot(body []byte, fallbackModel string, observedAt time.Time) map[string]any {
-	return proquota.XAIExhaustedQuotaSnapshot(body, fallbackModel, observedAt)
+	return proquota.XAIQuotaSnapshot(http.StatusTooManyRequests, nil, body, fallbackModel, observedAt)
 }
 
-func xaiFreeQuotaExhausted(body []byte) bool { return proquota.XAIFreeQuotaExhausted(body) }
+func xaiFreeQuotaExhausted(body []byte) bool {
+	return proquota.XAIFreeQuotaExhausted(http.StatusTooManyRequests, body)
+}

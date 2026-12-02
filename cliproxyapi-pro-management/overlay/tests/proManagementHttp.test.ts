@@ -76,6 +76,32 @@ test('real HTTP requests keep native routes v8 and all Pro service domains v0', 
   }
 });
 
+test('switching connection disconnects the pending v8 connection-test model lookup', async () => {
+  const arrived = Promise.withResolvers<string>();
+  const disconnected = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(request) {
+    request.signal.addEventListener('abort', () => disconnected.resolve(), { once: true });
+    arrived.resolve(new URL(request.url).pathname);
+    await release.promise;
+    return Response.json({ models: [] });
+  } });
+  try {
+    apiClient.setConfig({ apiBase: server.url.origin, managementKey: 'first' });
+    const result = authFileConnectionApi.getModelsForAuthFile('fixture.json').catch(error => error);
+    expect(await arrived.promise).toBe('/v8/management/credentials/models');
+    apiClient.setConfig({ apiBase: server.url.origin, managementKey: 'second' });
+    expect(await Promise.race([
+      Promise.all([disconnected.promise, result]).then(([, error]) => error.code),
+      Bun.sleep(2000).then(() => 'disconnect timed out'),
+    ])).toBe('ERR_CANCELED');
+  } finally {
+    release.resolve();
+    server.stop(true);
+    apiClient.setConfig({ apiBase: '', managementKey: '' });
+  }
+});
+
 test('SSE and WebSocket URLs preserve proxy prefixes and the Pro namespace', () => {
   for (const suffix of ['', '/v0/management/', '/v8/management/']) {
     const base = `https://example.com/cpa${suffix}`;

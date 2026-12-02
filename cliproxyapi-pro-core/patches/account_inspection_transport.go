@@ -677,6 +677,10 @@ func (s *accountInspectionScheduler) inspectXAIOfficialAPI(ctx context.Context, 
 	if model == "" {
 		model = "grok-4.5"
 	}
+	billing := proquota.XAIPaidHealthSummary()
+	if plan := xaiAuthFilePlanType(account.Auth); plan != "" {
+		billing["planType"] = plan
+	}
 	probe := inspectionProbeContextFrom(ctx)
 	confirm := settings.XAIDeepProbeEnabled && (probe.Trigger == inspectionTriggerManual || account.Disabled || probe.Previous != nil && probe.Previous.IsQuota)
 	if confirm {
@@ -684,7 +688,7 @@ func (s *accountInspectionScheduler) inspectXAIOfficialAPI(ctx context.Context, 
 		decision, status, err := s.applyXAIDeepProbeOutcome(ctx, account, healthyDecision(account), nil, outcome)
 		if err == nil && outcome.status == accountInspectionDeepProbeSuccess {
 			s.persistQuotaState(ctx, account, quotaSuccessState(map[string]any{
-				"billing":      proquota.XAIPaidHealthSummary(),
+				"billing":      billing,
 				"rawShapeHash": proquota.JSONShapeHash(outcome.resp.Body),
 			}))
 		}
@@ -710,7 +714,6 @@ func (s *accountInspectionScheduler) inspectXAIOfficialAPI(ctx context.Context, 
 		return accountInspectionDecision{}, status, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
-	billing := proquota.XAIPaidHealthSummary()
 	s.persistQuotaState(ctx, account, quotaSuccessState(map[string]any{
 		"billing":      billing,
 		"rawShapeHash": proquota.JSONShapeHash(resp.Body),

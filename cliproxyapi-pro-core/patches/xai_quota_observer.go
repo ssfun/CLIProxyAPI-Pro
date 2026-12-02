@@ -102,7 +102,14 @@ func xaiQuotaObservationContext(ctx context.Context, auth *cliproxyauth.Auth, mo
 		RegistrationEpoch: auth.RegistrationEpoch, FileName: fileName, AuthIndex: auth.Index,
 		Subject: subject, Email: email, AccessToken: credential, Label: auth.Label, Model: model,
 	}
+	var responseStatus atomic.Int32
 	return requestmeta.WithUpstreamResponseObserver(ctx, func(ctx context.Context, status int, header http.Header, body []byte) {
+		// Body and frame callbacks arrive separately from HTTP/handshake metadata.
+		if status != 0 {
+			responseStatus.Store(int32(status))
+		} else {
+			status = int(responseStatus.Load())
+		}
 		switch xaiQuotaOrigin(origin.Load()) {
 		case xaiCLIOrigin:
 		case xaiAPIOrigin:
@@ -126,7 +133,7 @@ func XAIResponseUsesCLIQuota(auth *cliproxyauth.Auth, resp *http.Response, body 
 		return false
 	}
 	origin := xaiResponseOrigin(resp.Request.URL)
-	return origin == xaiCLIOrigin || (origin == xaiAPIOrigin && proquota.XAIFreeQuotaExhausted(body))
+	return origin == xaiCLIOrigin || (origin == xaiAPIOrigin && proquota.XAIFreeQuotaExhausted(resp.StatusCode, body))
 }
 
 func shouldObserveXAIQuota(auth *cliproxyauth.Auth) bool {

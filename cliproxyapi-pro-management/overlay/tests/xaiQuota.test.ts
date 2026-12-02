@@ -155,6 +155,15 @@ describe('xAI quota normalization', () => {
     });
   });
 
+  test('uses only provider errors as exhaustion evidence in successful streams', () => {
+    const quote = 'data: {"type":"response.output_text.delta","delta":"used all the included free usage; tokens (actual/limit): 1/2"}';
+    expect(parseXaiFreeQuotaProbe(result(200, quote), 'grok')).toBeNull();
+    const failure = 'data: {"type":"response.failed","response":{"error":{"code":"subscription:free-usage-exhausted","message":"tokens (actual/limit): 100/100"}}}';
+    expect(parseXaiFreeQuotaProbe(result(200, quote + '\n\n' + failure), 'grok')).toMatchObject({
+      exhausted: true, usedTokens: 100, limitTokens: 100,
+    });
+  });
+
   test('renders the free-token row only for the Free plan', () => {
     const billing = {
       mode: 'billing' as const,
@@ -220,7 +229,7 @@ describe('xAI free quota forced refresh', () => {
     apiCallApi.request = originalApiCallRequest;
   });
 
-  const installFreeBillingMock = (probeResult: ApiCallResult) => {
+  const installFreeBillingMock = (probeResult: ApiCallResult, source: boolean | 'missing' = true) => {
     apiCallApi.request = async (payload) => {
       requests.push(payload);
       if (payload.url === XAI_BILLING_WEEKLY_URL) {
@@ -229,7 +238,9 @@ describe('xAI free quota forced refresh', () => {
       if (payload.url === XAI_BILLING_MONTHLY_URL) {
         return result(200, { config: { monthlyLimit: { val: 0 }, used: { val: 0 } } });
       }
-      if (payload.url === XAI_FREE_QUOTA_PROBE_URL) return probeResult;
+      if (payload.url === XAI_FREE_QUOTA_PROBE_URL) {
+        return source === 'missing' ? probeResult : { ...probeResult, xaiCliQuotaSource: source };
+      }
       throw new Error(`Unexpected URL: ${payload.url}`);
     };
   };
@@ -330,12 +341,35 @@ describe('xAI free quota forced refresh', () => {
     expect(requests.some(({ url }) => url === XAI_API_ME_URL)).toBe(false);
   });
 
-  test('discards a manual quota probe redirected away from CLI', async () => {
-    installFreeBillingMock({
-      ...result(200, {}, { 'x-ratelimit-limit-tokens': ['100'], 'x-ratelimit-remaining-tokens': ['60'] }),
-      xaiCliQuotaSource: false,
-    });
-    await expect(PRO_XAI_CONFIG.fetchQuota({name: 'free.json', auth_index: 'free'}, t)).rejects.toThrow();
+  test.each([false, 'missing'] as const)('retains billing when free quota origin is %s', async (source) => {
+    installFreeBillingMock(result(200, {}, {
+      'x-ratelimit-limit-tokens': ['100'], 'x-ratelimit-remaining-tokens': ['60'],
+    }), source);
+    const summary = await PRO_XAI_CONFIG.fetchQuota({name: 'free.json', auth_index: 'free'}, t);
+    expect(summary.planType).toBe('free');
+    expect(summary.monthlyLimitCents).toBe(0);
+    expect(summary.freeQuota).toBeUndefined();
+  });
+
+  test.each([true, false, 'missing'] as const)('preserves a provider 401 when free quota origin is %s', async (source) => {
+    installFreeBillingMock(result(401, { error: 'credential expired' }), source);
+    await expect(PRO_XAI_CONFIG.fetchQuota({ name: 'free.json', auth_index: 'free' }, t))
+      .rejects.toMatchObject({ status: 401, message: '401 credential expired' });
+  });
+
+  test.each([true, false])('keeps the known credential tier on official health and billing fallback (official=%s)', async (official) => {
+    apiCallApi.request = async ({ url }) => url.includes('/billing')
+      ? result(503, 'billing unavailable')
+      : result(200, url === XAI_API_ME_URL ? { user_id: 'fixture' } : { choices: [] });
+    const summary = await PRO_XAI_CONFIG.fetchQuota({
+      name: 'free.json', auth_index: 'fixture', using_api: official, plan_type: 'free',
+    }, t);
+    expect(summary).toMatchObject({ mode: 'paid-health', healthStatus: 'chat-ok', planType: 'free' });
+    const markup = renderToStaticMarkup(createElement(ProXaiQuotaBody, {
+      quota: PRO_XAI_CONFIG.buildSuccessState(summary), classes: quotaClasses,
+    }));
+    expect(markup).toContain('xai_quota.plan_free');
+    expect(markup).not.toContain('xai_quota.plan_paid');
   });
 
   test('prefers the server-derived JWT plan over zero monthly billing', async () => {

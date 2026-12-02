@@ -3,6 +3,7 @@
 package quota
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -50,6 +51,7 @@ type CacheMutation struct {
 }
 
 var (
+	xaiExhaustionPattern     = regexp.MustCompile(`(?i)subscription:free-usage-exhausted|used all the included free usage`)
 	xaiFreeQuotaUsagePattern = regexp.MustCompile(`(?i)tokens\s*\(actual/limit\)\s*:\s*([0-9]+)\s*/\s*([0-9]+)`)
 	xaiFreeQuotaModelPattern = regexp.MustCompile(`(?i)for\s+model\s+([a-z0-9._-]+)`)
 )
@@ -63,13 +65,7 @@ func BuildXAIMutation(observation XAIObservation) (CacheMutation, bool, error) {
 	if observedAt.IsZero() {
 		observedAt = time.Now()
 	}
-	var freeQuota map[string]any
-	if XAIHeadersStatus(observation.Status) {
-		freeQuota = XAIRateLimitSnapshot(observation.Header, observation.Model, observedAt)
-	}
-	if XAIFreeQuotaExhausted(observation.Body) {
-		freeQuota = XAIExhaustedQuotaSnapshot(observation.Body, observation.Model, observedAt)
-	}
+	freeQuota := XAIQuotaSnapshot(observation.Status, observation.Header, observation.Body, observation.Model, observedAt)
 	if freeQuota == nil {
 		return CacheMutation{}, false, nil
 	}
@@ -230,24 +226,30 @@ func XAIRateLimitSnapshot(header http.Header, model string, observed time.Time) 
 	return snapshot
 }
 
-func XAIExhaustedQuotaSnapshot(body []byte, fallbackModel string, observed time.Time) map[string]any {
+func XAIQuotaSnapshot(status int, header http.Header, body []byte, fallbackModel string, observed time.Time) map[string]any {
+	message, model := xaiExhaustionDiagnostic(status, body)
+	if message == "" {
+		if XAIHeadersStatus(status) {
+			return XAIRateLimitSnapshot(header, fallbackModel, observed)
+		}
+		return nil
+	}
 	snapshot := map[string]any{
 		"source": "free_usage_exhausted", "windowKind": "rolling_24h",
 		"observedAt": observed.UnixMilli(), "exhausted": true,
 	}
-	if matches := xaiFreeQuotaUsagePattern.FindSubmatch(body); len(matches) == 3 {
-		used, usedErr := strconv.ParseInt(string(matches[1]), 10, 64)
-		limit, limitErr := strconv.ParseInt(string(matches[2]), 10, 64)
+	if matches := xaiFreeQuotaUsagePattern.FindStringSubmatch(message); len(matches) == 3 {
+		used, usedErr := strconv.ParseInt(matches[1], 10, 64)
+		limit, limitErr := strconv.ParseInt(matches[2], 10, 64)
 		if usedErr == nil && limitErr == nil && limit > 0 {
 			snapshot["usedTokens"] = used
 			snapshot["limitTokens"] = limit
 			snapshot["remainingTokens"] = int64(0)
 		}
 	}
-	model := strings.TrimSpace(jsonField(body, "model"))
 	if model == "" {
-		if matches := xaiFreeQuotaModelPattern.FindSubmatch(body); len(matches) == 2 {
-			model = string(matches[1])
+		if matches := xaiFreeQuotaModelPattern.FindStringSubmatch(message); len(matches) == 2 {
+			model = matches[1]
 		}
 	}
 	if model == "" {
@@ -260,10 +262,78 @@ func XAIExhaustedQuotaSnapshot(body []byte, fallbackModel string, observed time.
 	return snapshot
 }
 
-func XAIFreeQuotaExhausted(body []byte) bool {
-	lower := strings.ToLower(string(body))
-	return strings.Contains(lower, "subscription:free-usage-exhausted") ||
-		strings.Contains(lower, "used all the included free usage")
+func XAIFreeQuotaExhausted(status int, body []byte) bool {
+	message, _ := xaiExhaustionDiagnostic(status, body)
+	return message != ""
+}
+
+// Only the provider's diagnostic can supply quota usage. Successful model
+// output can quote the same message, even earlier in the same Responses stream.
+func xaiExhaustionDiagnostic(status int, body []byte) (string, string) {
+	if !xaiExhaustionPattern.Match(body) && !bytes.Contains(body, []byte(`\u`)) {
+		return "", ""
+	}
+	body = bytes.TrimSpace(body)
+	httpError := status >= 400 && status < 600
+	if body[0] == '{' {
+		return xaiJSONExhaustion(body, httpError)
+	}
+	if body[0] == '"' {
+		var message string
+		if httpError && json.Unmarshal(body, &message) == nil && xaiExhaustionPattern.MatchString(message) {
+			return message, ""
+		}
+		return "", ""
+	}
+	if bytes.HasPrefix(body, []byte("data:")) || bytes.HasPrefix(body, []byte("event:")) ||
+		bytes.HasPrefix(body, []byte(":")) || bytes.HasPrefix(body, []byte("id:")) || bytes.HasPrefix(body, []byte("retry:")) {
+		for frame := range strings.SplitSeq(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n\n") {
+			var data []string
+			var event string
+			for line := range strings.SplitSeq(frame, "\n") {
+				if value, ok := strings.CutPrefix(line, "data:"); ok {
+					data = append(data, strings.TrimPrefix(value, " "))
+				} else if value, ok := strings.CutPrefix(line, "event:"); ok {
+					event = strings.TrimSpace(value)
+				}
+			}
+			if message, model := xaiJSONExhaustion([]byte(strings.Join(data, "\n")), event == "error" || event == "response.failed"); message != "" {
+				return message, model
+			}
+		}
+		return "", ""
+	}
+	if httpError && body[0] != '[' && xaiExhaustionPattern.Match(body) {
+		return string(body), ""
+	}
+	return "", ""
+}
+
+func xaiJSONExhaustion(data []byte, failed bool) (string, string) {
+	var record map[string]any
+	if json.Unmarshal(data, &record) != nil {
+		return "", ""
+	}
+	event := billingString(record["type"])
+	if event == "response.failed" {
+		if response := billingFirstMap(record, "response"); response != nil {
+			record = response
+		}
+	} else if strings.HasPrefix(event, "response.") {
+		return "", ""
+	}
+	code := billingString(record["code"])
+	if !failed && record["error"] == nil && event != "error" && event != "response.failed" &&
+		record["status"] != "failed" && !strings.EqualFold(code, "subscription:free-usage-exhausted") {
+		return "", ""
+	}
+	detail := billingFirstMap(record, "error")
+	message := strings.Join([]string{code, billingString(detail["code"]), billingString(detail["message"]),
+		billingString(record["error"]), billingString(record["message"])}, " ")
+	if !xaiExhaustionPattern.MatchString(message) {
+		return "", ""
+	}
+	return message, billingFirstString(billingString(detail["model"]), billingString(record["model"]))
 }
 
 func cloneMap(source map[string]any) map[string]any {
@@ -296,13 +366,4 @@ func headerInt64(header http.Header, key string) (int64, bool) {
 	}
 	value, err := strconv.ParseInt(strings.TrimSpace(header.Get(key)), 10, 64)
 	return value, err == nil && value >= 0
-}
-
-func jsonField(body []byte, key string) string {
-	var value map[string]any
-	if json.Unmarshal(body, &value) != nil {
-		return ""
-	}
-	text, _ := value[key].(string)
-	return text
 }

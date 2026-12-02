@@ -67,7 +67,8 @@ function mockFreeQuota(wait?: Promise<void>) {
     const header = request.url === XAI_FREE_QUOTA_PROBE_URL
       ? { 'x-ratelimit-limit-tokens': ['100'], 'x-ratelimit-remaining-tokens': ['70'] }
       : {};
-    return { statusCode: 200, hasStatusCode: true, body, bodyText: JSON.stringify(body), header };
+    return { statusCode: 200, hasStatusCode: true, body, bodyText: JSON.stringify(body), header,
+      ...(request.url === XAI_FREE_QUOTA_PROBE_URL && { xaiCliQuotaSource: true }) };
   });
 }
 function identityOf(value: unknown) {

@@ -17,6 +17,12 @@ Failure scenarios, written before the rendering change:
 6. An empty native label without a native monthly plan must not suppress the Pro fallback.
 7. A subscription result arriving after the quota store has been cleared must not
    repopulate the old account.
+8. A known free or named tier must survive a successful official health check,
+   including paid fallback after billing fails. The card and SQLite must agree.
+9. A free probe with a missing or false origin marker must retain the billing
+   result and leave the current free quota unknown. Its HTTP errors must keep
+   the provider status and diagnostic. A verified error event can report
+   exhaustion, while a successful message quoting the same text cannot.
 
 The browser fixture replaces only `apiCallApi.request` with deterministic,
 non-secret responses. It runs production refresh/store/enrichment/render code;

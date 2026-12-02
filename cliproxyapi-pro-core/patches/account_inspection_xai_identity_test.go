@@ -17,6 +17,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/embeddedusage"
 	upstreamexecutor "github.com/router-for-me/CLIProxyAPI/v6/internal/runtime/executor"
+	fileauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
 
@@ -348,7 +349,56 @@ func TestXAICredentialListReportsExecutorRoute(t *testing.T) {
 	}
 }
 
+func TestXAIStartupFileRoutesBeforeWatcher(t *testing.T) {
+	cfg := &config.Config{AuthDir: t.TempDir()}
+	store := fileauth.NewFileTokenStore()
+	store.SetBaseDir(cfg.AuthDir)
+	for name, flags := range map[string]string{"implicit.json": "", "official.json": `,"using_api":true`, "cli.json": `,"using_api":false`} {
+		if err := os.WriteFile(filepath.Join(cfg.AuthDir, name), []byte(`{"type":"xai","access_token":"fixture"`+flags+`}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := store.List(t.Context())
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("loaded %d rows: %v", len(rows), err)
+	}
+	for _, row := range rows {
+		if got, want := xaiInspectionUsingAPI(row), row.FileName == "official.json"; got != want {
+			t.Errorf("%s initial executor using_api=%t, want %t", row.FileName, got, want)
+		}
+	}
+}
+
 type xaiQuotaProbeTransport func(*http.Request) (*http.Response, error)
+
+func TestXAIOfficialHealthPersistsCredentialTier(t *testing.T) {
+	ctx := withInspectionProbeTrigger(startProQuotaTestService(t), inspectionTriggerManual)
+	manager := coreauth.NewManager(nil, nil, nil)
+	manager.RegisterExecutor(&xaiInspectionRoutingExecutor{})
+	scheduler := &accountInspectionScheduler{h: &Handler{authManager: manager}}
+	for _, tc := range []struct {
+		name string
+		deep bool
+	}{{"chat", false}, {"responses", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := tc.name + ".json"
+			token := "fixture." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"fixture","tier":0}`)) + ".fixture"
+			auth, err := manager.Register(coreauth.WithSkipPersist(ctx), &coreauth.Auth{ID: name, FileName: name, Provider: "xai", Metadata: map[string]any{"access_token": token, "using_api": true}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = scheduler.inspectXAI(ctx, accountFromAuth(auth), accountInspectionSettings{Timeout: 3000, XAIDeepProbeEnabled: tc.deep})
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, found, err := embeddedusage.GetXAIQuotaState(ctx, name)
+			billing := firstMap(state, "billing")
+			if err != nil || !found || billing["planType"] != "free" || billing["mode"] != "paid-health" {
+				t.Fatalf("official health cache=%+v err=%v", billing, err)
+			}
+		})
+	}
+}
 
 func (f xaiQuotaProbeTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
@@ -361,10 +411,13 @@ func TestXAIInspectionAndManualProbeUseFinalOrigin(t *testing.T) {
 	scheduler := &accountInspectionScheduler{h: h}
 	const cli = "https://cli-chat-proxy.grok.com/v1/responses"
 	for _, tc := range []struct {
-		name, base, redirect string
-		want                 bool
+		name, base, redirect, body string
+		want                       bool
 	}{
 		{name: "cli", want: true}, {name: "redirect", redirect: "https://api.x.ai/v1/responses"}, {name: "custom", base: "https://gateway.test/v1"},
+		{name: "redirect quoted output", redirect: "https://api.x.ai/v1/responses", body: `data: {"type":"response.output_text.delta","delta":"subscription:free-usage-exhausted"}`},
+		{name: "redirect provider failure", redirect: "https://api.x.ai/v1/responses", want: true,
+			body: "data: {\"type\":\"response.output_text.delta\",\"delta\":\"tokens (actual/limit): 1/2\"}\n\ndata: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription:free-usage-exhausted\",\"message\":\"tokens (actual/limit): 100/100\"}}}\n\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			auth, err := manager.Register(coreauth.WithSkipPersist(ctx), &coreauth.Auth{ID: tc.name + ".json", FileName: tc.name + ".json", Provider: "xai", Attributes: map[string]string{"auth_kind": "oauth", "base_url": tc.base}, Metadata: map[string]any{"sub": tc.name, "access_token": "fixture"}})
@@ -373,6 +426,9 @@ func TestXAIInspectionAndManualProbeUseFinalOrigin(t *testing.T) {
 			}
 			rt := xaiQuotaProbeTransport(func(req *http.Request) (*http.Response, error) {
 				status, body := 200, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+				if tc.body != "" {
+					body = tc.body
+				}
 				header := http.Header{"X-Ratelimit-Limit-Tokens": {"100"}, "X-Ratelimit-Remaining-Tokens": {"65"}}
 				if tc.redirect != "" && req.URL.String() == cli {
 					status = http.StatusTemporaryRedirect
@@ -384,6 +440,9 @@ func TestXAIInspectionAndManualProbeUseFinalOrigin(t *testing.T) {
 			probe := scheduler.runXAIResponsesProbe(callCtx, accountFromAuth(auth), accountInspectionSettings{Timeout: 3000}, "grok-free", false)
 			if probe.err != nil || probe.resp.StatusCode != 200 || (probe.freeQuota != nil) != tc.want {
 				t.Fatalf("inspection=%+v", probe)
+			}
+			if tc.name == "redirect provider failure" && probe.freeQuota["limitTokens"] != int64(100) {
+				t.Fatalf("error quota=%+v", probe.freeQuota)
 			}
 			_, found, err := embeddedusage.GetXAIQuotaState(ctx, auth.FileName)
 			if err != nil || found != tc.want {

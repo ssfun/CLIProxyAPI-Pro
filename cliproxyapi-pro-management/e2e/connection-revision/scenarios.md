@@ -39,6 +39,7 @@ The artifact directory must be new or empty before capture. Occupied directories
 - A queued Pro request must never reach either server after a switch. An in-flight Pro request must abort, including key-only changes, same-credential session renewal and A → B → A. A late 401 from an adapter must still produce `ERR_CANCELED` for that caller.
 - Native caller-supplied abort signals must still work. Pro calls must compose caller and connection signals and release fallback listeners on all completion paths.
 - A Pro xAI quota fetch must use one connection for billing, paid fallback and the free probe. Switching while billing is pending must suppress follow-up traffic and discard the old observation.
+- While the Pro connection-test dialog waits for its v8 credential model list, a connection switch must close the HTTP request before the old server releases its response. The caller must receive cancellation.
 - Earlier upstream versions without per-request response-event ownership still need the original shared cancellation guard for native calls.
 
 ## Fallback listener lifetime follow-up

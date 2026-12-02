@@ -40,7 +40,8 @@ describe('v8 credential model lookup extensions', () => {
       expect(await authFileConnectionApi.getModelsForAuthFile('account name.json', ' index/2 '))
         .toEqual([{ id: 'model-a' }]);
       expect(get).toHaveBeenLastCalledWith(
-        '/credentials/models?name=account%20name.json&auth_index=index%2F2&purpose=connection-test'
+        '/credentials/models?name=account%20name.json&auth_index=index%2F2&purpose=connection-test',
+        { managementConnectionRevision: apiClient.getConnectionRevision() }
       );
       await authFilesApi.getModelsForAuthFile('account.json');
       expect(get).toHaveBeenLastCalledWith('/credentials/models?name=account.json');
