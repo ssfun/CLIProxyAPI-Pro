@@ -1686,8 +1686,14 @@ def patch_supporting_api_and_types(target: Path) -> None:
     _ensure_interface_field(auth_file_type_path, 'AuthFileItem', '  quota_identity_fingerprint?: string;')
     replace_once(
         auth_file_type_path,
-        "export interface AuthFileItem {\n  name: string;\n",
-        "export interface AuthFileLastError {\n  code?: string;\n  message?: string;\n  retryable?: boolean;\n  http_status?: number;\n  httpStatus?: number;\n}\n\nexport interface AuthFileItem {\n  name: string;\n",
+        "export interface AuthFileItem {\n",
+        "export interface AuthFileLastError {\n"
+        "  code?: string;\n"
+        "  message?: string;\n"
+        "  retryable?: boolean;\n"
+        "  http_status?: number;\n"
+        "  httpStatus?: number;\n"
+        "}\n\nexport interface AuthFileItem {\n",
     )
     replace_once(
         auth_file_type_path,
