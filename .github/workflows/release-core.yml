@@ -976,10 +976,13 @@ jobs:
             -ldflags="-s -w -X main.Version=${RELEASE_TAG} -X main.Commit=release-${CORE_TAG} -X main.BuildDate=${BUILD_DATE}" \
             -o "${archive_dir}/${binary_name}" ./cmd/server/
 
-          if [ "${GOOS}" = "linux" ] && readelf -l "${archive_dir}/${binary_name}" | grep -q 'Requesting program interpreter'; then
-            readelf -l "${archive_dir}/${binary_name}" >&2
-            echo "no-plugin linux binary must not require a dynamic interpreter" >&2
-            exit 1
+          if [ "${GOOS}" = "linux" ]; then
+            program_headers="$(readelf -l "${archive_dir}/${binary_name}")"
+            if [[ "${program_headers}" == *"Requesting program interpreter"* ]]; then
+              echo "${program_headers}" >&2
+              echo "no-plugin linux binary must not require a dynamic interpreter" >&2
+              exit 1
+            fi
           fi
 
           cp LICENSE README.md README_EN.md config.example.yaml "${archive_dir}/"
@@ -1335,10 +1338,13 @@ jobs:
             -ldflags="-s -w -X main.Version=${RELEASE_TAG} -X main.Commit=release-${CORE_TAG} -X main.BuildDate=${BUILD_DATE}" \
             -o "${archive_dir}/${binary_name}" ./cmd/server/
 
-          if [ "${GOOS}" = "linux" ] && readelf -l "${archive_dir}/${binary_name}" | grep -q 'Requesting program interpreter'; then
-            readelf -l "${archive_dir}/${binary_name}" >&2
-            echo "no-plugin linux binary must not require a dynamic interpreter" >&2
-            exit 1
+          if [ "${GOOS}" = "linux" ]; then
+            program_headers="$(readelf -l "${archive_dir}/${binary_name}")"
+            if [[ "${program_headers}" == *"Requesting program interpreter"* ]]; then
+              echo "${program_headers}" >&2
+              echo "no-plugin linux binary must not require a dynamic interpreter" >&2
+              exit 1
+            fi
           fi
 
           cp LICENSE README.md README_EN.md config.example.yaml "${archive_dir}/"

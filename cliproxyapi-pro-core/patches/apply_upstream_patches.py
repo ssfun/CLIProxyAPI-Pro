@@ -3032,19 +3032,23 @@ replace_once(
 ''',
     'h.validateAPIKeyPluginExecutor(ctx, routeDecision.ExecutorPluginID)',
 )
+# Both Decisions and ordinary requests have resolved providers at this point.
 replace_once(
     handlers_execution_source,
-    '''\tproviders = adjustExecutionProvidersForEntryProtocol(entryProtocol, providers)
+    '''\tif errMsg != nil {
+\t\treturn nil, nil, errMsg
+\t}
 \treqMeta := requestExecutionMetadata(ctx)
 ''',
-    '''\tproviders = adjustExecutionProvidersForEntryProtocol(entryProtocol, providers)
+    '''\tif errMsg != nil {
+\t\treturn nil, nil, errMsg
+\t}
 \tproviders, errMsg = applyAPIKeyProviderPolicy(ctx, providers)
 \tif errMsg != nil {
 \t\treturn nil, nil, errMsg
 \t}
 \treqMeta := requestExecutionMetadata(ctx)
 ''',
-    'providers, errMsg = applyAPIKeyProviderPolicy(ctx, providers)',
 )
 replace_once(
     handlers_execution_source,
@@ -3294,7 +3298,6 @@ replace_once(
 replace_once(
     handlers_stream_source,
     '''\tctx = coreauth.WithRequestContinuitySession(enrichContextWithSessionHierarchy(ctx, opts.Headers, req.Payload, opts.Metadata))
-\tstreamResult, err := h.AuthManager.ExecuteStream(ctx, providers, req, opts)
 ''',
     '''\tctx = coreauth.WithRequestContinuitySession(enrichContextWithSessionHierarchy(ctx, opts.Headers, req.Payload, opts.Metadata))
 \tctx, errMsg = admitAPIKeyQuota(ctx)
@@ -3305,9 +3308,7 @@ replace_once(
 \t\tclose(errChan)
 \t\treturn nil, nil, errChan
 \t}
-\tstreamResult, err := h.AuthManager.ExecuteStream(ctx, providers, req, opts)
 ''',
-    'ctx, errMsg = admitAPIKeyQuota(ctx)\n\tif errMsg != nil {\n\t\tlifecycle.completeError(ctx, errMsg)',
 )
 
 handlers_context_source = ROOT / 'sdk/api/handlers/handlers_context.go'
@@ -3424,7 +3425,7 @@ replace_once(
 # models, including the client-scoped apply_patch and multi-agent settings.
 replace_once(
     openai_handlers_source,
-    '\t\tbody, errMarshal := codexmodels.MarshalCompact(h.codexClientModelsResponse(clientVersion))\n',
+    '\t\tcatalog := h.codexClientModelsResponse(clientVersion)\n',
     '''\t\tcfg := h.CurrentConfig()
 \t\tmodelRegistry := registry.GetGlobalRegistry()
 \t\tcatalogIDs := make([]string, 0, len(catalogModels))
@@ -3466,7 +3467,7 @@ replace_once(
 \t\t\t\treturn h.SupportsNativeToolSearchModel(effectiveModelID(id))
 \t\t\t}
 \t\t}
-\t\tbody, errMarshal := codexmodels.MarshalCompact(codexmodels.BuildResponseForClientWithToolCapabilities(allModels, providersForModel, webSearchCapabilityForModel, applyPatchCapabilityForModel, toolSearchCapabilityForModel, cfg != nil && cfg.Client.Codex.OptimizeMultiAgentV2, clientVersion))
+\t\tcatalog := codexmodels.BuildResponseForClientWithToolCapabilities(allModels, providersForModel, webSearchCapabilityForModel, applyPatchCapabilityForModel, toolSearchCapabilityForModel, cfg != nil && cfg.Client.Codex.OptimizeMultiAgentV2, clientVersion)
 ''',
 )
 replace_once(
@@ -6027,13 +6028,23 @@ replace_once(
     auth_conductor_stream,
     'if chunk.Err != nil && !failed {',
     '''resultErr := chunk.Err
-			if resultErr == nil { resultErr = chunk.ResultError }
+			if resultErr == nil {
+				resultErr = chunk.ResultError
+			}
 			if resultErr != nil && !failed {''',
 )
 stream_text = read(auth_conductor_stream)
 start = stream_text.index('if resultErr != nil && !failed {')
-end = stream_text.index('if okAction && !isRequestTerminatedError(chunk.Err)', start)
-write(auth_conductor_stream, stream_text[:start] + stream_text[start:end].replace('chunk.Err', 'resultErr') + stream_text[end:].replace('if okAction && !isRequestTerminatedError(chunk.Err)', 'if chunk.Err != nil && okAction && !isRequestTerminatedError(chunk.Err)', 1))
+# ResultError participates in accounting. Only a transport error is returned
+# to the client, with the Retry-After annotation supplied by the pool.
+end = stream_text.index('m.recordExecutionResult(ctx, result, auth, ephemeralResult)', start)
+accounting = stream_text[start:end].replace('chunk.Err', 'resultErr')
+write(auth_conductor_stream, stream_text[:start] + accounting + stream_text[end:])
+replace_once(
+    auth_conductor_stream,
+    'if okAction && !isRequestTerminatedError(chunk.Err)',
+    'if chunk.Err != nil && okAction && !isRequestTerminatedError(chunk.Err)',
+)
 
 if 'reporter.SetUpstreamModel(baseModel)' not in read(aistudio_executor):
     replace_all_exact(
