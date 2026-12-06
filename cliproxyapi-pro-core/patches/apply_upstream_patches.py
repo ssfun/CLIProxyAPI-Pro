@@ -3078,30 +3078,15 @@ replace_once(
 )
 replace_once(
     handlers_execution_source,
-    '''func (h *BaseAPIHandler) executeCountWithAuthManager(ctx context.Context, handlerType, modelName string, rawJSON []byte, alt string, execOptions modelExecutionOptions) ([]byte, http.Header, *interfaces.ErrorMessage) {
-\toriginalRequestedModel := modelName
-\tvar routeDecision modelRouteDecision
-\tif !h.isHomeLocalExecutorModel(modelName) {
-\t\trouteDecision = h.applyModelRouter(ctx, handlerType, modelName, rawJSON, false, execOptions)
-\t}
-''',
-    '''func (h *BaseAPIHandler) executeCountWithAuthManager(ctx context.Context, handlerType, modelName string, rawJSON []byte, alt string, execOptions modelExecutionOptions) ([]byte, http.Header, *interfaces.ErrorMessage) {
-\toriginalRequestedModel := modelName
+    '\toriginalRequestedModel := modelName\n\tvar routeDecision modelRouteDecision\n',
+    '''\toriginalRequestedModel := modelName
 \tvar policyErr *interfaces.ErrorMessage
 \tctx, modelName, rawJSON, policyErr = applyAPIKeyModelPolicy(h, ctx, modelName, rawJSON)
 \tif policyErr != nil {
 \t\treturn nil, nil, policyErr
 \t}
 \tvar routeDecision modelRouteDecision
-\tif !h.isHomeLocalExecutorModel(modelName) {
-\t\trouteDecision = h.applyModelRouter(ctx, handlerType, modelName, rawJSON, false, execOptions)
-\t}
-\tctx, modelName, rawJSON, policyErr = applyAPIKeyRoutedModelPolicy(ctx, modelName, rawJSON, &routeDecision)
-\tif policyErr != nil {
-\t\treturn nil, nil, policyErr
-\t}
 ''',
-    'executeCountWithAuthManager(ctx context.Context, handlerType, modelName string, rawJSON []byte, alt string, execOptions modelExecutionOptions) ([]byte, http.Header, *interfaces.ErrorMessage) {\n\toriginalRequestedModel := modelName\n\tvar policyErr *interfaces.ErrorMessage',
 )
 replace_once(
     handlers_execution_source,
@@ -3109,14 +3094,17 @@ replace_once(
 \t\treturn h.countWithPluginExecutor(ctx, handlerType, modelName, originalRequestedModel, rawJSON, alt, routeDecision.ExecutorPluginID, execOptions)
 \t}
 ''',
-    '''\tif routeDecision.ExecutorPluginID != "" {
+    '''\tctx, modelName, rawJSON, policyErr = applyAPIKeyRoutedModelPolicy(ctx, modelName, rawJSON, &routeDecision)
+\tif policyErr != nil {
+\t\treturn nil, nil, policyErr
+\t}
+\tif routeDecision.ExecutorPluginID != "" {
 \t\tif errMsg := h.validateAPIKeyPluginExecutor(ctx, routeDecision.ExecutorPluginID); errMsg != nil {
 \t\t\treturn nil, nil, errMsg
 \t\t}
 \t\treturn h.countWithPluginExecutor(ctx, handlerType, modelName, originalRequestedModel, rawJSON, alt, routeDecision.ExecutorPluginID, execOptions)
 \t}
 ''',
-    'if errMsg := h.validateAPIKeyPluginExecutor(ctx, routeDecision.ExecutorPluginID); errMsg != nil {\n\t\t\treturn nil, nil, errMsg\n\t\t}\n\t\treturn h.countWithPluginExecutor',
 )
 replace_once(
     handlers_execution_source,
@@ -3228,40 +3216,11 @@ replace_once(
 ''',
     'execCtx, interceptErr = admitAPIKeyQuota(execCtx)',
 )
-replace_once(
+insert_before(
     handlers_stream_source,
-    '''\toriginalRequestedModel := modelName
-\t// Speech-only models are reachable solely through the speech entry protocol.
-\texecOptions.AllowSpeechModel = isModelExecutionSpeechProtocol(entryProtocol)
-\tvar routeDecision modelRouteDecision
-\tif !h.isHomeLocalExecutorModel(modelName) {
-\t\tvar preparedRoute bool
-\t\trouteDecision, preparedRoute = preparedModelRouteFromContext(ctx, execOptions.SkipRouterPluginID)
-\t\tif !preparedRoute {
-\t\t\trouteDecision = h.applyModelRouter(ctx, entryProtocol, modelName, rawJSON, true, execOptions)
-\t\t}
-\t}
-''',
-    '''\toriginalRequestedModel := modelName
-\t// Speech-only models are reachable solely through the speech entry protocol.
-\texecOptions.AllowSpeechModel = isModelExecutionSpeechProtocol(entryProtocol)
-\tvar policyErr *interfaces.ErrorMessage
+    '\tvar routeDecision modelRouteDecision\n',
+    '''\tvar policyErr *interfaces.ErrorMessage
 \tctx, modelName, rawJSON, policyErr = applyAPIKeyModelPolicy(h, ctx, modelName, rawJSON)
-\tif policyErr != nil {
-\t\terrChan := make(chan *interfaces.ErrorMessage, 1)
-\t\terrChan <- policyErr
-\t\tclose(errChan)
-\t\treturn nil, nil, errChan
-\t}
-\tvar routeDecision modelRouteDecision
-\tif !h.isHomeLocalExecutorModel(modelName) {
-\t\tvar preparedRoute bool
-\t\trouteDecision, preparedRoute = preparedModelRouteFromContext(ctx, execOptions.SkipRouterPluginID)
-\t\tif !preparedRoute {
-\t\t\trouteDecision = h.applyModelRouter(ctx, entryProtocol, modelName, rawJSON, true, execOptions)
-\t\t}
-\t}
-\tctx, modelName, rawJSON, policyErr = applyAPIKeyRoutedModelPolicy(ctx, modelName, rawJSON, &routeDecision)
 \tif policyErr != nil {
 \t\terrChan := make(chan *interfaces.ErrorMessage, 1)
 \t\terrChan <- policyErr
@@ -3270,6 +3229,19 @@ replace_once(
 \t}
 ''',
     'ctx, modelName, rawJSON, policyErr = applyAPIKeyModelPolicy(h, ctx, modelName, rawJSON)',
+)
+insert_before(
+    handlers_stream_source,
+    '\tresponseProtocol := modelExecutionResponseProtocol(entryProtocol, exitProtocol)\n',
+    '''\tctx, modelName, rawJSON, policyErr = applyAPIKeyRoutedModelPolicy(ctx, modelName, rawJSON, &routeDecision)
+\tif policyErr != nil {
+\t\terrChan := make(chan *interfaces.ErrorMessage, 1)
+\t\terrChan <- policyErr
+\t\tclose(errChan)
+\t\treturn nil, nil, errChan
+\t}
+''',
+    'ctx, modelName, rawJSON, policyErr = applyAPIKeyRoutedModelPolicy(ctx, modelName, rawJSON, &routeDecision)',
 )
 replace_once(
     handlers_stream_source,
@@ -3325,18 +3297,20 @@ replace_once(
 handlers_context_source = ROOT / 'sdk/api/handlers/handlers_context.go'
 replace_once(
     handlers_context_source,
-    '''\tdecision := h.applyModelRouter(ctx, handlerType, modelName, rawJSON, true, modelExecutionOptions{})
-\tctx = context.WithValue(ctx, preparedModelRouteContextKey{}, decision)
-''',
+    '\tdecision := h.applyModelRouter(ctx, handlerType, modelName, rawJSON, ',
     '''\tpolicyCtx, effectiveModel, effectiveBody, policyErr := applyAPIKeyModelPolicy(h, ctx, modelName, rawJSON)
 \tif policyErr != nil {
 \t\tctx = context.WithValue(ctx, preparedModelRouteContextKey{}, modelRouteDecision{})
 \t\treturn ctx, false
 \t}
-\tdecision := h.applyModelRouter(policyCtx, handlerType, effectiveModel, effectiveBody, true, modelExecutionOptions{})
-\tctx = context.WithValue(policyCtx, preparedModelRouteContextKey{}, decision)
-''',
+\tdecision := h.applyModelRouter(policyCtx, handlerType, effectiveModel, effectiveBody, ''',
     'policyCtx, effectiveModel, effectiveBody, policyErr := applyAPIKeyModelPolicy',
+)
+
+replace_once(
+    handlers_context_source,
+    '\tctx = context.WithValue(ctx, preparedModelRouteContextKey{}, decision)',
+    '\tctx = context.WithValue(policyCtx, preparedModelRouteContextKey{}, decision)',
 )
 
 handlers_source = ROOT / 'sdk/api/handlers/handlers.go'
@@ -6018,7 +5992,8 @@ stream_text = read(auth_conductor_stream)
 start = stream_text.index('if resultErr != nil && !failed {')
 # ResultError participates in accounting. Only a transport error is returned
 # to the client, with the Retry-After annotation supplied by the pool.
-end = stream_text.index('m.recordExecutionResult(ctx, result, auth, ephemeralResult)', start)
+last_accounting_call = 'applyRequestScopedActionToResult(chunk.Err, action, okAction, &result)'
+end = stream_text.index(last_accounting_call, start) + len(last_accounting_call)
 accounting = stream_text[start:end].replace('chunk.Err', 'resultErr')
 write(auth_conductor_stream, stream_text[:start] + accounting + stream_text[end:])
 replace_once(
@@ -6982,11 +6957,20 @@ if '\t\tif !accessTokenRejected && auth.HasValidAccessToken(checkNow) {\n\t\t\ts
     )
 # Keep upstream refresh notifications and retry decisions. Resolve the same
 # scheduler view used by RefreshSchedulerEntry while the auth is stable.
+deferred_scheduler_update = 'var schedulerSnapshot *Auth' in read(auth_conductor)
+if deferred_scheduler_update:
+    # v8.1.17 captures the snapshot under m.mu, then publishes it after unlock.
+    replace_all_exact(
+        auth_conductor,
+        'schedulerSnapshot = current.Clone()',
+        'schedulerSnapshot = resolveAccountPolicy(current, m.accountPolicyResolver)',
+        3,
+    )
 replace_all_exact(
     auth_conductor,
     'm.scheduler.upsertAuth(current.Clone())',
     'm.scheduler.upsertAuth(resolveAccountPolicy(current, m.accountPolicyResolver))',
-    5,
+    3 if deferred_scheduler_update else 5,
 )
 auth_conductor = ROOT / 'sdk/cliproxy/auth/conductor_selection.go'
 replace_once(
@@ -7027,18 +7011,11 @@ add_go_import(
     f'\t"{import_path("internal/credentialweight")}"\n',
     f'\t"{import_path("internal/embeddedusage")}"\n',
 )
-replace_once(
+# Both login save paths have succeeded before legacy credential cleanup begins.
+insert_before(
     auth_files_fields_handler,
-    '''\tsavedPath, errSave := store.Save(coreauth.WithAuthCreationIntent(ctx), record)
-\tif errSave != nil {
-\t\treturn savedPath, errSave
-\t}
-''',
-    '''\tsavedPath, errSave := store.Save(coreauth.WithAuthCreationIntent(ctx), record)
-\tif errSave != nil {
-\t\treturn savedPath, errSave
-\t}
-\tif sdkAuth.TakeReusedExistingAuthIdentity(record) {
+    '\tif legacyClaudeCredential != nil {\n\t\tif strings.TrimSpace(savedPath) == "" {',
+    '''\tif sdkAuth.TakeReusedExistingAuthIdentity(record) {
 \t\t// The stable auth ID/index and runtime statistics remain attached to the
 \t\t// existing file. Only quota is invalidated because credential or
 \t\t// entitlement changes make the previous snapshot unsafe to reuse.
@@ -7299,7 +7276,7 @@ replace_once(
 # Account policy fields are execution-only overlays. Every Manager-driven
 # full scheduler refresh uses RefreshSchedulerEntry, except locked native alias
 # reconciliation and refresh transitions, which explicitly resolve the same
-# policy. Keep the five locked refresh sites in the exact count as well.
+# policy. Count the native refresh sites for each supported layout.
 # Result updates retain upstream model scope and stale-generation handling,
 # applying the cached account policy to an execution-only snapshot.
 auth_package = ROOT / 'sdk/cliproxy/auth'
@@ -7315,7 +7292,7 @@ direct_scheduler_upserts = {
 }
 expected_direct_scheduler_upserts = {
     'sdk/cliproxy/auth/conductor_selection.go': 3 if native_alias_reconciliation else 1,
-    'sdk/cliproxy/auth/conductor_refresh.go': 5,
+    'sdk/cliproxy/auth/conductor_refresh.go': 6 if deferred_scheduler_update else 5,
 }
 if direct_scheduler_upserts != expected_direct_scheduler_upserts:
     raise SystemExit(

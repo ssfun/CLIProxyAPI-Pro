@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -11,7 +12,7 @@ import urllib.request
 
 
 def wait_ready(base: str, management_key: str, process: subprocess.Popen) -> None:
-    request = urllib.request.Request(base + "/v0/management/api-key-policy-capabilities")
+    request = urllib.request.Request(base + "/v0/management/api-key-policy-catalog")
     request.add_header("Authorization", f"Bearer {management_key}")
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
@@ -19,11 +20,11 @@ def wait_ready(base: str, management_key: str, process: subprocess.Popen) -> Non
             raise RuntimeError(f"server exited with status {process.returncode}")
         try:
             with urllib.request.urlopen(request, timeout=1) as response:
-                if response.status == 200:
+                if "smoke-model" in json.load(response).get("models", []):
                     return
         except (urllib.error.URLError, TimeoutError):
             time.sleep(0.1)
-    raise RuntimeError("server did not become ready")
+    raise RuntimeError("smoke-model did not appear in the runtime policy catalog")
 
 
 def main() -> None:
@@ -46,6 +47,13 @@ auth-dir: "{root / 'auth'}"
 api-keys:
   - "{raw_key}"
   - "{raw_key}"
+openai-compatibility:
+  - name: smoke-provider
+    base-url: "http://127.0.0.1:1/v1"
+    api-key-entries:
+      - api-key: "smoke-provider-key"
+    models:
+      - name: smoke-model
 remote-management:
   allow-remote: false
   secret-key: "{management_key}"

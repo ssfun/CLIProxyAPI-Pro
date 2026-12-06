@@ -262,7 +262,7 @@ apply_validation_fixture_adjustments() {
   local fixture_name
   local fixture_patch
   # Change test setup only, identically for candidate and baseline.
-  for fixture_name in codex_live_media_loopback auth_manager_initialization pluginhost_unused_once targeted_oauth_waiter_cleanup; do
+  for fixture_name in codex_live_media_loopback auth_manager_initialization pluginhost_unused_once targeted_oauth_waiter_cleanup home_codex_terminal_delivery; do
     fixture_patch="${repo_root}/scripts/validation/fixtures/${fixture_name}.patch"
     if git -C "${source_root}" apply --reverse --check "${fixture_patch}" >/dev/null 2>&1; then
       continue
