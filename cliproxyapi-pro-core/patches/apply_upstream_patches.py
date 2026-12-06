@@ -1508,15 +1508,26 @@ insert_before(
 
 # Native dynamic Antigravity catalogs bypass the common model pipeline.
 antigravity_models = ROOT / 'sdk/cliproxy/antigravity_models.go'
+# v8.1.16 publishes the management candidates alongside the routable models.
+if 'func (s *Service) antigravityModelsAndCandidatesForHintsWithConfig(' in read(antigravity_models):
+    catalog_builder = 'antigravityModelsAndCandidatesForHints'
+    catalog_outputs = 'models, candidates'
+    catalog_result_type = '([]*ModelInfo, []*ModelInfo)'
+    registry_method = 'ReplaceClientModelsWithCandidates'
+else:
+    catalog_builder = 'antigravityModelsForHints'
+    catalog_outputs = 'models'
+    catalog_result_type = '[]*ModelInfo'
+    registry_method = 'ReplaceClientModels'
+catalog_parameters = 'auth *coreauth.Auth, hints antigravityModelCapabilityHints, cfg *config.Config'
+catalog_signature = f'func (s *Service) {catalog_builder}WithConfig({catalog_parameters}) {catalog_result_type} {{'
+registry_call = f'reg.{registry_method}(current.ID, providerKey, expectedRegEpoch, {catalog_outputs})'
 replace_once(
     antigravity_models,
-    'func (s *Service) antigravityModelsForHintsWithConfig(auth *coreauth.Auth, hints antigravityModelCapabilityHints, cfg *config.Config) []*ModelInfo {',
-    '''func (s *Service) antigravityModelsForHintsWithConfig(auth *coreauth.Auth, hints antigravityModelCapabilityHints, cfg *config.Config) []*ModelInfo {
-\treturn s.antigravityModelsForHintsWithPolicy(context.Background(), auth, hints, cfg)
-}
-
-func (s *Service) antigravityModelsForHintsWithPolicy(ctx context.Context, auth *coreauth.Auth, hints antigravityModelCapabilityHints, cfg *config.Config) []*ModelInfo {''',
-    'func (s *Service) antigravityModelsForHintsWithPolicy',
+    catalog_signature,
+    f'{catalog_signature}\n\treturn s.{catalog_builder}WithPolicy(context.Background(), auth, hints, cfg)\n}}\n\n'
+    f'func (s *Service) {catalog_builder}WithPolicy(ctx context.Context, {catalog_parameters}) {catalog_result_type} {{',
+    f'func (s *Service) {catalog_builder}WithPolicy(',
 )
 replace_once(
     antigravity_models,
@@ -1540,7 +1551,7 @@ insert_before(
     '\tpublish := func(current *coreauth.Auth) bool {',
     '''	if ctx == nil { ctx = context.Background() }
 	cfg := s.currentConfig()
-	var models []*ModelInfo
+	var %(outputs)s []*ModelInfo
 	var commitPolicy func(func()) bool
 	if hints.ModelIDs != nil {
 		policyAuth := auth.Clone()
@@ -1553,27 +1564,27 @@ insert_before(
 		if s.proApp != nil && s.proApp.OAuthPolicy() != nil {
 			commitPolicy = s.proApp.OAuthPolicy().PublicationGuard(policyAuth.ID, policyAuth.Generation, policyAuth.RegistrationEpoch)
 		}
-		models = s.antigravityModelsForHintsWithPolicy(ctx, policyAuth, hints, cfg)
+		%(outputs)s = s.%(builder)sWithPolicy(ctx, policyAuth, hints, cfg)
 	}
-''',
+''' % {'outputs': catalog_outputs, 'builder': catalog_builder},
     'var commitPolicy func(func()) bool',
 )
 replace_once(
     antigravity_models,
-    'models := s.antigravityModelsForHintsWithConfig(current, hints, s.cfg)',
+    f'{catalog_outputs} := s.{catalog_builder}WithConfig(current, hints, s.cfg)',
     'if s.cfg != cfg { return false }',
 )
 replace_once(
     antigravity_models,
-    'appliedEpoch, ok := reg.ReplaceClientModels(current.ID, providerKey, expectedRegEpoch, models)',
+    f'appliedEpoch, ok := {registry_call}',
     '''var appliedEpoch uint64
 			var ok bool
 			commit := func() {
 				if ctx.Err() == nil {
-					appliedEpoch, ok = reg.ReplaceClientModels(current.ID, providerKey, expectedRegEpoch, models)
+					appliedEpoch, ok = %s
 				}
 			}
-			if commitPolicy != nil { commitPolicy(commit) } else { commit() }''',
+			if commitPolicy != nil { commitPolicy(commit) } else { commit() }''' % registry_call,
 )
 insert_before(
     antigravity_models,
@@ -5023,79 +5034,54 @@ replace_once(
 )
 
 plugin_executor_adapter = ROOT / 'internal/pluginhost/adapters_executors.go'
+# Translate once before usage publication. Upstream owns attribution, measurement
+# merging, and forwarding measurements when there is no local reporter.
+plugin_response = '''coreexecutor.Response{
+		Payload:  a.translateExecutorResponse(ctx, prepared, pluginResp.Payload, false, nil),
+		Metadata: cloneAnyMap(pluginResp.Metadata),
+		Headers:  cloneHeader(pluginResp.Headers),
+	}'''
 replace_once(
     plugin_executor_adapter,
-    '''\tif reporter != nil {
-\t\treporter.ApplyPluginExecutorAttribution(a.pluginID, pluginResp.Attribution)
-\t\treporter.RecordFirstPacket()
-\t\tdetail := helps.ParsePluginExecutorResponseUsage(prepared.outputFormat.String(), pluginResp.Payload)
-\t\treporter.Publish(ctx, detail)
-\t\treporter.EnsurePublished(ctx)
-\t}
-
-\treturn coreexecutor.Response{
-\t\tPayload:  a.translateExecutorResponse(ctx, prepared, pluginResp.Payload, false, nil),
-\t\tMetadata: cloneAnyMap(pluginResp.Metadata),
-\t\tHeaders:  cloneHeader(pluginResp.Headers),
-\t}, pluginResp.Attribution, nil
-''',
-    '''\tctx = pluginExecutorUsageContext(ctx, pluginResp.Headers)
-\tresp = coreexecutor.Response{
-\t\tPayload:  a.translateExecutorResponse(ctx, prepared, pluginResp.Payload, false, nil),
-\t\tMetadata: cloneAnyMap(pluginResp.Metadata),
-\t\tHeaders:  cloneHeader(pluginResp.Headers),
-\t}
-\tif reporter != nil {
-\t\treporter.ApplyPluginExecutorAttribution(a.pluginID, pluginResp.Attribution)
-\t\treporter.RecordFirstPacket()
-\t\tif !publishPluginExecutorUsage(ctx, reporter, pluginExecutorUsageFormat(prepared), resp.Payload, false) {
-\t\t\treporter.EnsurePublished(ctx)
-\t\t}
-\t}
-\treturn resp, pluginResp.Attribution, nil
-''',
-    'publishPluginExecutorUsage(ctx, reporter, pluginExecutorUsageFormat(prepared), resp.Payload, false)',
+    f'\treturn {plugin_response}, pluginResp.Attribution, nil',
+    '\treturn resp, pluginResp.Attribution, nil',
 )
-
+insert_before(
+    plugin_executor_adapter,
+    '\tif reporter != nil {\n\t\treporter.ApplyPluginExecutorAttribution(a.pluginID, pluginResp.Attribution)\n\t\treporter.RecordFirstPacket()',
+    '\tobservePluginResponseModel(reporter, pluginResp.Payload)\n'
+    '\tctx = pluginExecutorUsageContext(ctx, pluginResp.Headers)\n'
+    f'\tresp = {plugin_response}\n',
+    'observePluginResponseModel(reporter, pluginResp.Payload)',
+)
 replace_once(
     plugin_executor_adapter,
-    '''\tchunks := a.observeAndTranslateExecutorStream(ctx, prepared, pluginResp.Chunks, reporter)
-\treturn &coreexecutor.StreamResult{
-\t\tHeaders: cloneHeader(pluginResp.Headers),
-\t\tChunks:  chunks,
-\t}, pluginResp.Attribution, nil
-''',
-    '''\tctx = pluginExecutorUsageContext(ctx, pluginResp.Headers)
-\tchunks := a.observeAndTranslateExecutorStream(ctx, prepared, pluginResp.Chunks, reporter)
-\treturn &coreexecutor.StreamResult{
-\t\tHeaders: cloneHeader(pluginResp.Headers),
-\t\tChunks:  chunks,
-\t}, pluginResp.Attribution, nil
-''',
-    'ctx = pluginExecutorUsageContext(ctx, pluginResp.Headers)\n\tchunks := a.observeAndTranslateExecutorStream',
+    'helps.ParsePluginExecutorResponseUsage(prepared.outputFormat.String(), pluginResp.Payload)',
+    'helps.ParsePluginExecutorResponseUsage(pluginExecutorUsageFormat(prepared).String(), resp.Payload)',
 )
 
+plugin_collects_measurements = 'streamCtx, streamCollector = helps.WithPluginUsageMeasurementCollector(ctx)' in read(plugin_executor_adapter)
+plugin_stream_ctx = 'streamCtx' if plugin_collects_measurements else 'ctx'
+insert_before(
+    plugin_executor_adapter,
+    f'\tchunks := a.observeAndTranslateExecutorStream({plugin_stream_ctx}, prepared,',
+    f'\t{plugin_stream_ctx} = pluginExecutorUsageContext({plugin_stream_ctx}, pluginResp.Headers)\n',
+    f'pluginExecutorUsageContext({plugin_stream_ctx}, pluginResp.Headers)\n\tchunks :=',
+)
+
+nil_stream_publish = '\t\t\treporter.EnsurePublished(ctx)'
+nil_stream_failure = '\t\t\treporter.PublishFailure(ctx, pluginExecutorEmptyStreamError{})'
+if plugin_collects_measurements:
+    nil_stream_publish = '''			if measurements := streamCollector.Finalize(); len(measurements) > 0 {
+				reporter.Publish(ctx, usage.Detail{Measurements: usage.MeasurementsPtr(measurements)})
+			}
+''' + nil_stream_publish
+    nil_stream_failure = '''			detail := usage.Detail{Measurements: usage.MeasurementsPtr(streamCollector.Finalize())}
+			reporter.PublishFailureWithDetail(ctx, detail, pluginExecutorEmptyStreamError{})'''
 replace_once(
-    ROOT / 'internal/pluginhost/adapters_executors.go',
-    '''\tif in == nil {
-\t\tout := make(chan coreexecutor.StreamChunk)
-\t\tclose(out)
-\t\tif reporter != nil {
-\t\t\treporter.EnsurePublished(ctx)
-\t\t}
-\t\treturn out
-\t}
-''',
-    '''\tif in == nil {
-\t\tout := make(chan coreexecutor.StreamChunk)
-\t\tclose(out)
-\t\tif reporter != nil {
-\t\t\treporter.PublishFailure(ctx, pluginExecutorEmptyStreamError{})
-\t\t}
-\t\treturn out
-\t}
-''',
-    'reporter.PublishFailure(ctx, pluginExecutorEmptyStreamError{})',
+    plugin_executor_adapter,
+    nil_stream_publish + '\n\t\t}\n\t\treturn out',
+    nil_stream_failure + '\n\t\t}\n\t\treturn out',
 )
 
 plugin_stream_legacy_state = '''\tvar streamUsage helps.StreamUsageBuffer
@@ -5169,19 +5155,14 @@ elif plugin_stream_layout_counts == (0, 1):
     # otherwise successful stream with no payload becomes a Pro empty-stream error.
     replace_once(
         plugin_executor_adapter,
-        '''\t\t\tmu.Lock()
-\t\t\tpublished := streamUsage.Publish(ctx, reporter)
-\t\t\tmu.Unlock()
-''',
-        '''\t\t\tmu.Lock()
-\t\t\tif !sawPayload {
-\t\t\t\tmu.Unlock()
-\t\t\t\treporter.PublishFailure(ctx, pluginExecutorEmptyStreamError{})
-\t\t\t\treturn
-\t\t\t}
-\t\t\tpublished := streamUsage.Publish(ctx, reporter)
-\t\t\tmu.Unlock()
-''',
+        '\t\t\tfinalErr := streamErr\n',
+        '\t\t\tfinalErr := streamErr\n\t\t\temptyStream := !sawPayload\n',
+    )
+    insert_before(
+        plugin_executor_adapter,
+        '\t\t\tif finalErr != nil {\n',
+        '\t\t\tif finalErr == nil && emptyStream {\n\t\t\t\tfinalErr = pluginExecutorEmptyStreamError{}\n\t\t\t}\n',
+        'finalErr = pluginExecutorEmptyStreamError{}',
     )
     replace_once(
         plugin_executor_adapter,
@@ -6071,12 +6052,6 @@ if 'reporter.SetResponseModelFormat(prepared.outputFormat.String())' not in read
 \t\treporter.SetTranslatedReasoningEffort(prepared.req.Payload, prepared.inputFormat.String())''',
         2,
     )
-replace_once(
-    plugin_adapter,
-    '\tctx = pluginExecutorUsageContext(ctx, pluginResp.Headers)\n\tresp = coreexecutor.Response{',
-    '\tobservePluginResponseModel(reporter, pluginResp.Payload)\n\tctx = pluginExecutorUsageContext(ctx, pluginResp.Headers)\n\tresp = coreexecutor.Response{',
-    'observePluginResponseModel(reporter, pluginResp.Payload)',
-)
 replace_once(
     plugin_adapter,
     '\tobservedIn := make(chan pluginapi.ExecutorStreamChunk)\n',

@@ -19,30 +19,11 @@ func pluginExecutorUsageContext(ctx context.Context, headers http.Header) contex
 	return ctx
 }
 
-func publishPluginExecutorUsage(ctx context.Context, reporter *helps.UsageReporter, format sdktranslator.Format, payload []byte, stream bool) bool {
-	var buffer helps.StreamUsageBuffer
-	observePluginExecutorUsage(&buffer, format, payload, stream)
-	return buffer.Publish(ctx, reporter)
-}
-
 func pluginExecutorUsageFormat(prepared preparedExecutorCall) sdktranslator.Format {
 	if prepared.requestedFormat != "" {
 		return prepared.requestedFormat
 	}
 	return prepared.outputFormat
-}
-
-func observePluginExecutorUsage(buffer *helps.StreamUsageBuffer, format sdktranslator.Format, payload []byte, stream bool) {
-	if buffer == nil || len(payload) == 0 {
-		return
-	}
-	// Upstream owns protocol parsing, structured usage, and stream merging. Keep
-	// publication in the host so translation and terminal outcome settle first.
-	if stream {
-		helps.ObservePluginExecutorStreamUsage(format.String(), payload, buffer)
-		return
-	}
-	buffer.Observe(helps.ParsePluginExecutorResponseUsage(format.String(), payload), true)
 }
 
 type pluginExecutorEmptyStreamError struct{}
