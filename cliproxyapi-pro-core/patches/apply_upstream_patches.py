@@ -5008,30 +5008,26 @@ replace_once(
 )
 
 plugin_executor_adapter = ROOT / 'internal/pluginhost/adapters_executors.go'
-# Translate once before usage publication. Upstream owns attribution, measurement
-# merging, and forwarding measurements when there is no local reporter.
-plugin_response = '''coreexecutor.Response{
-		Payload:  a.translateExecutorResponse(ctx, prepared, pluginResp.Payload, false, nil),
-		Metadata: cloneAnyMap(pluginResp.Metadata),
-		Headers:  cloneHeader(pluginResp.Headers),
-	}'''
+# Share the translated payload with usage parsing while leaving response
+# construction and optional compaction finalization to upstream.
+translate_plugin_payload = 'a.translateExecutorResponse(ctx, prepared, pluginResp.Payload, false, nil)'
 replace_once(
     plugin_executor_adapter,
-    f'\treturn {plugin_response}, pluginResp.Attribution, nil',
-    '\treturn resp, pluginResp.Attribution, nil',
+    f'Payload:  {translate_plugin_payload},',
+    'Payload:  translatedPayload,',
 )
 insert_before(
     plugin_executor_adapter,
     '\tif reporter != nil {\n\t\treporter.ApplyPluginExecutorAttribution(a.pluginID, pluginResp.Attribution)\n\t\treporter.RecordFirstPacket()',
     '\tobservePluginResponseModel(reporter, pluginResp.Payload)\n'
     '\tctx = pluginExecutorUsageContext(ctx, pluginResp.Headers)\n'
-    f'\tresp = {plugin_response}\n',
+    f'\ttranslatedPayload := {translate_plugin_payload}\n',
     'observePluginResponseModel(reporter, pluginResp.Payload)',
 )
 replace_once(
     plugin_executor_adapter,
     'helps.ParsePluginExecutorResponseUsage(prepared.outputFormat.String(), pluginResp.Payload)',
-    'helps.ParsePluginExecutorResponseUsage(pluginExecutorUsageFormat(prepared).String(), resp.Payload)',
+    'helps.ParsePluginExecutorResponseUsage(pluginExecutorUsageFormat(prepared).String(), translatedPayload)',
 )
 
 plugin_collects_measurements = 'streamCtx, streamCollector = helps.WithPluginUsageMeasurementCollector(ctx)' in read(plugin_executor_adapter)
