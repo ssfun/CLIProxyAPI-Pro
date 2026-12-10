@@ -1632,9 +1632,10 @@ def patch_management_models(target: Path) -> None:
             '      const primaryKey = apiKeys[0];\n',
         ):
             source = source.replace(line, '')
-        for old in ('primaryKey', 'resolveApiKey'):
-            source = source.replace(f'fetchModelsFromStore(auth.apiBase, {old}, forceRefresh)',
-                                    'fetchModelsFromStore(auth.apiBase, forceRefresh)')
+        for api_base, key in (('auth.apiBase', 'primaryKey'), ('auth.apiBase', 'resolveApiKey'),
+                              ('apiBase', 'resolveApiKey')):
+            source = source.replace(f'fetchModelsFromStore({api_base}, {key}, forceRefresh)',
+                                    f'fetchModelsFromStore({api_base}, forceRefresh)')
         for old in ('apiKeys[0]', 'resolveApiKey'):
             source = source.replace(f'fetchModelsFromStore(apiBase, {old})', 'fetchModelsFromStore(apiBase)')
         for old in ('resolveApiKeysForModels', 'resolveApiKey'):

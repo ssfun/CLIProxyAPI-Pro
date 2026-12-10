@@ -21,6 +21,12 @@ export const isAuthCardQuotaCacheDataCompatible = (provider: string, data: unkno
   switch (provider) {
     case 'plugin':
       return Array.isArray(data.summary) && isAuthCardQuotaCacheDataCompatible('antigravity', data);
+    case 'google-ultra': {
+      const errors = data.modelErrors;
+      const validErrors =
+        errors === undefined || (Array.isArray(errors) && errors.every((error) => typeof error === 'string'));
+      return validErrors && isAuthCardQuotaCacheDataCompatible('antigravity', data);
+    }
     case 'antigravity':
       return (
         Array.isArray(data.groups) &&

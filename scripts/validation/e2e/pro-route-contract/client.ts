@@ -47,6 +47,17 @@ const pluginFixture = {
   },
 };
 const invalidPluginFile = 'pro-route-contract-plugin-missing-summary.json';
+const googleUltraFile = 'pro-route-contract-google-ultra.json';
+const googleUltraData = {
+  status: 'success',
+  groups: [{
+    id: 'model',
+    label: 'Model',
+    buckets: [{ id: 'daily', label: 'Daily', remainingFraction: 0.5 }],
+  }],
+  modelErrors: ['Second model unavailable'],
+  cachedAt: fixture.cachedAt,
+};
 const receipt: Record<string, unknown> = { phase, passed: false, checks: [] };
 const checks = receipt.checks as string[];
 let middleware: { stop(): void } | undefined;
@@ -59,6 +70,8 @@ try {
   const { sqliteQuotaCache } = await load('pro/modules/quota/extensions/sqliteQuotaCache.ts');
   const { dataManagementApi } = await load('pro/modules/dataManagement/dataManagement.ts');
   const { proxyPoolApi } = await load('pro/modules/proxyPool/proxyPool.ts');
+  const { QUOTA_TAB_ORDER } = await load('features/quota/constants.ts');
+  const hasGoogleUltra = QUOTA_TAB_ORDER.includes('google-ultra');
   apiClient.setConfig({ apiBase, managementKey: 'pro-route-contract-synthetic-key' });
 
   const rawConfig = await apiClient.get('/config');
@@ -114,9 +127,17 @@ try {
     quotaPersistenceMiddleware.start();
     await quotaPersistenceMiddleware.ensureFresh();
     useQuotaStore.getState().setPluginQuota({ [pluginFixture.fileName]: pluginFixture.data });
+    const expectedFiles = [pluginFixture.fileName];
+    if (hasGoogleUltra) {
+      useQuotaStore.getState().setGoogleUltraQuota({ [googleUltraFile]: googleUltraData });
+      expectedFiles.push(googleUltraFile);
+    }
     const deadline = Date.now() + 5_000;
-    while (!(await sqliteQuotaCache.getAll()).some((row: { fileName: string }) => row.fileName === pluginFixture.fileName)) {
-      assert(Date.now() < deadline, 'Plugin store update did not reach SQLite through persistence');
+    while (true) {
+      const rows = await sqliteQuotaCache.getAll();
+      const files = new Set(rows.map((row: { fileName: string }) => row.fileName));
+      if (expectedFiles.every((file) => files.has(file))) break;
+      assert(Date.now() < deadline, 'Quota store updates did not reach SQLite through persistence');
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     middleware.stop();
@@ -127,7 +148,7 @@ try {
   }
 
   const rows = await sqliteQuotaCache.getAll();
-  assert.equal(rows.length, 3);
+  assert.equal(rows.length, hasGoogleUltra ? 4 : 3);
   const row = rows.find((item: { provider: string }) => item.provider === fixture.provider);
   assert(row, 'Codex cache row is missing');
   assert.equal(row.provider, fixture.provider);
@@ -137,7 +158,7 @@ try {
   assert.equal(row.observedAt, fixture.cachedAt);
   assert(row.revision > 0);
   const stats = await sqliteQuotaCache.getStats();
-  assert.equal(stats.totalEntries, 3);
+  assert.equal(stats.totalEntries, rows.length);
   assert(stats.generation > 0);
   receipt.quota = { revision: row.revision, generation: stats.generation, data: row.data };
   const pluginRow = rows.find((item: { fileName: string }) => item.fileName === pluginFixture.fileName);
@@ -178,6 +199,10 @@ try {
     assert.equal(useQuotaStore.getState().pluginQuota[invalidPluginFile], undefined,
       'Malformed plugin state without summary must not hydrate');
     checks.push('restart-hydrates-plugin-and-rejects-malformed-state');
+    if (hasGoogleUltra) {
+      assert.deepEqual(useQuotaStore.getState().googleUltraQuota[googleUltraFile], googleUltraData);
+      checks.push('restart-hydrates-google-ultra-groups-and-model-errors');
+    }
   }
 
   assert(versions.length > 0, 'Shared client must still dispatch server version events');
