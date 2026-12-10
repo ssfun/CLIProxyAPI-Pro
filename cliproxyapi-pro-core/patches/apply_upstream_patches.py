@@ -1644,13 +1644,23 @@ replace_once(
 service_executors = ROOT / 'sdk/cliproxy/service_executors.go'
 # Keep the upstream identity/registry-epoch fence inside the Pro queue-token
 # gate. Neither layer may adopt a newer publication while an old task finishes.
+supports_model_candidates = 'func (s *Service) registerResolvedModelsWithCandidatesForAuthFenced(' in read(service_executors)
+registration_wrapper = '''func (s *Service) registerResolvedModelsForCurrentAuth(ctx context.Context, a *coreauth.Auth, fence modelRegistrationFence, providerKey string, models []*ModelInfo) bool {
+'''
+fenced_registration = 's.registerResolvedModelsForAuthFenced(a, fence, providerKey, models)'
+if supports_model_candidates:
+    registration_wrapper += '''\treturn s.registerResolvedModelsWithCandidatesForCurrentAuth(ctx, a, fence, providerKey, models, nil)
+}
+
+func (s *Service) registerResolvedModelsWithCandidatesForCurrentAuth(ctx context.Context, a *coreauth.Auth, fence modelRegistrationFence, providerKey string, models, candidates []*ModelInfo) bool {
+'''
+    fenced_registration = 's.registerResolvedModelsWithCandidatesForAuthFenced(a, fence, providerKey, models, candidates)'
 insert_before(
     service_executors,
     '// registerResolvedModelsForAuthFenced publishes models only if fence still\n',
-    '''func (s *Service) registerResolvedModelsForCurrentAuth(ctx context.Context, a *coreauth.Auth, fence modelRegistrationFence, providerKey string, models []*ModelInfo) bool {
-\tvar published bool
+    registration_wrapper + '''\tvar published bool
 \tcurrent := s.withCurrentAuthModelCommit(ctx, a, func() {
-\t\tpublished = s.registerResolvedModelsForAuthFenced(a, fence, providerKey, models)
+\t\tpublished = ''' + fenced_registration + '''
 \t})
 \tif !current && a != nil {
 \t\tlog.WithFields(log.Fields{"auth_id": a.ID, "provider": providerKey}).Warnf("model registration for auth %s was superseded before publication; discarded the stale queue result", a.ID)
@@ -1675,11 +1685,12 @@ if service_models_pattern is None:
     raise SystemExit('expected service model publication anchor')
 replace_once(service_executors, service_models_pattern, service_models_pattern.replace('\n\tmodels = applyOAuthModelAliasForAuth', '\n\tmodels = s.applyOAuthPolicy(ctx, cfg, activeAuth, models)\n\tmodels = applyOAuthModelAliasForAuth'), 'models = s.applyOAuthPolicy(ctx, cfg, activeAuth, models)')
 
-replace_once(
+plugin_registration = 'registerResolvedModelsWithCandidates' if supports_model_candidates else 'registerResolvedModels'
+replace_all_exact(
     service_executors,
-    's.registerResolvedModelsForAuthFenced(activeAuth, publicationFence, providerKey, applyModelPrefixes(models, activeAuth.Prefix, cfg != nil && cfg.ForceModelPrefix))',
-    's.registerResolvedModelsForCurrentAuth(ctx, activeAuth, publicationFence, providerKey, applyModelPrefixes(models, activeAuth.Prefix, cfg != nil && cfg.ForceModelPrefix))',
-    's.registerResolvedModelsForCurrentAuth(ctx, activeAuth, publicationFence, providerKey',
+    f's.{plugin_registration}ForAuthFenced(activeAuth, publicationFence,',
+    f's.{plugin_registration}ForCurrentAuth(ctx, activeAuth, publicationFence,',
+    2 if supports_model_candidates else 1,
 )
 
 replace_once(
@@ -1832,11 +1843,11 @@ write(
     ),
 )
 
-replace_once(
+replace_all_exact(
     service_executors,
-    '\treturn true, s.unregisterModelsForAuthFenced(activeAuth, publicationFence)\n',
-    '\treturn true, s.unregisterModelsForCurrentAuth(ctx, activeAuth, publicationFence)\n',
-    's.unregisterModelsForCurrentAuth(ctx, activeAuth, publicationFence)',
+    'return true, s.unregisterModelsForAuthFenced(activeAuth, publicationFence)',
+    'return true, s.unregisterModelsForCurrentAuth(ctx, activeAuth, publicationFence)',
+    2 if supports_model_candidates else 1,
 )
 
 replace_once(
