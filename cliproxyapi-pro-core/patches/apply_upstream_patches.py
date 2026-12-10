@@ -1825,19 +1825,16 @@ replace_once(
 ''',
     'ctx = s.beginAuthModelRegistration(ctx, a.ID)',
 )
-service_models_text = read(service_models)
-unregister_model_call = 's.unregisterModelsForAuthFenced(a, fence)'
-if service_models_text.count(unregister_model_call) != 5:
-    raise SystemExit(
-        f'expected five auth model unregister calls in {service_models}, '
-        f'found {service_models_text.count(unregister_model_call)}'
-    )
+has_google_ultra_config_guard = 'if provider == constant.GoogleUltra && !googleultra.IsConfigured(cfg) {' in read(service_models)
+replace_all_exact(
+    service_models,
+    's.unregisterModelsForAuthFenced(a, fence)',
+    's.unregisterModelsForCurrentAuth(ctx, a, fence)',
+    6 if has_google_ultra_config_guard else 5,
+)
 write(
     service_models,
-    service_models_text.replace(
-        unregister_model_call,
-        's.unregisterModelsForCurrentAuth(ctx, a, fence)',
-    ).replace(
+    read(service_models).replace(
         's.registerResolvedModelsForAuthFenced(a, fence,',
         's.registerResolvedModelsForCurrentAuth(ctx, a, fence,',
     ),
