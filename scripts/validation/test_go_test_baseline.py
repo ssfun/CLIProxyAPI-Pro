@@ -56,6 +56,42 @@ class GoTestBaselineComparisonTest(unittest.TestCase):
             "legacy-setup": [{**summary, "Output": f"FAIL\t{package} [setup failed]\r\n"}, package_failure],
         }
 
+    def test_runtime_regressions_cannot_hide_under_a_known_failure_name(self):
+        def trace(message):
+            event = {"Package": "example/pkg", "Test": "TestResult"}
+            return [
+                *[{**event, "Action": "output", "Output": "progress"}] * 25,
+                {**event, "Action": "output", "Output": message},
+                {**event, "Action": "fail"},
+                {"Package": "example/pkg", "Action": "fail"},
+            ]
+
+        for message in ["different failure: timeout", "panic: test timed out after 1m",
+                        "panic: runtime error", "fatal error: deadlock", "WARNING: DATA RACE",
+                        "testing.go:12: race detected during execution of test",
+                        "result_test.go:51: got 2"]:
+            with self.subTest(message=message):
+                status, output = self.compare_events(trace("want 1 got 2"), trace(message))
+                self.assertEqual(1, status)
+                self.assertIn("TestResult", output)
+                self.assertEqual(0, self.compare_events(trace(message), trace(message))[0])
+        self.assertEqual(0, self.compare_events(trace("result_test.go:42: elapsed 2s"),
+                                                trace("result_test.go:42: elapsed 5s"))[0])
+
+    def test_failure_exit_codes_are_independent_of_package_and_side(self):
+        # e3fcaf4 and 7d400c8
+        for pkg in ("mod/api", "mod/worker", "mod/sql"):
+            failed = {"Package": pkg, "Action": "fail"}
+            for fault in [
+                [{"Action": "build-fail", "ImportPath": pkg}, failed],
+                [{**failed, "FailedBuild": pkg}],
+                [{"Action": "output", "Package": pkg, "Output": f"FAIL\t{pkg} [setup failed]"}, failed],
+                [{**failed, "Package": f"[command:{pkg}]"}],
+            ]:
+                with self.subTest(pkg=pkg, fault=fault):
+                    self.assertEqual(2, self.compare_events(fault, [failed])[0])
+                    self.assertEqual(1, self.compare_events([failed], fault)[0])
+
     def test_existing_upstream_failure_does_not_block(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

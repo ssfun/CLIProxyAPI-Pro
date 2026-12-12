@@ -198,3 +198,65 @@ describe('QuotaProvider snapshot persistence', () => {
     });
   });
 });
+
+// 60ba7a5, 13b9fd1, 1466846 and 3fde2c8
+test('newer incompatible quota rows never displace the latest compatible observation', () => {
+  const check = (provider: string, good: object, bad: object) => {
+    const entry = (time: number, data: object) => ({
+      ...cacheEntry(String(time), { status: 'success', ...data }, time), provider,
+    });
+    const a = entry(1, good);
+    const b = entry(2, good);
+    const c = entry(3, bad);
+    for (const rows of [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]) {
+      expect(selectPreferredQuotaCacheEntries(provider, rows).get(b.fileName)?.id).toBe(b.id);
+    }
+  };
+  const invalid = [null, false, 0, 'str', {}, undefined];
+  for (const windows of [[], [{}], [{}, {}]]) {
+    for (const field of invalid) {
+      for (const provider of ['claude', 'codex', 'devin']) {
+        check(provider, { windows }, { windows: field, data: { windows } });
+      }
+      check('meta', { data: { windows } }, { data: { windows: field }, windows });
+    }
+  }
+  const invalidGroups = [null, [null], [{}], [{ buckets: 0 }]];
+  for (const groups of [[], [{ buckets: [] }], [{ buckets: [] }, { buckets: [{}] }]]) {
+    for (const summary of [[], ['quota']]) {
+      const good = { groups, summary };
+      for (const value of invalid) check('plugin', good, { groups, summary: value });
+      for (const value of invalidGroups) check('plugin', good, { groups: value, summary });
+    }
+    for (const modelErrors of [undefined, [], ['err'], ['a', 'b']]) {
+      const good = { groups, modelErrors };
+      for (const value of [null, 'bad', {}, [false], ['a', 1]]) {
+        check('google-ultra', good, { groups, modelErrors: value });
+      }
+      for (const value of invalidGroups) check('google-ultra', good, { groups: value, modelErrors });
+    }
+  }
+});
+
+// e5f3dc1
+test('xAI hydration takes identity only from the selected persisted row', () => {
+  const entry = (time: number, identityFingerprint?: string) => ({
+    ...cacheEntry(String(time), { status: 'success', billing: {}, quotaIdentityFingerprint: 'other' }, time),
+    provider: 'xai',
+    identityFingerprint,
+  });
+  for (const identity of ['A', 'B', ' id ']) {
+    for (const empty of [undefined, '', '  ', '\t']) {
+      const valid = entry(1, identity);
+      const invalid = entry(2, empty);
+      for (const rows of [[invalid, valid], [valid, invalid], [invalid], [valid]]) {
+        const saved = selectPreferredQuotaCacheEntries('xai', rows).get(valid.fileName);
+        expect(saved?.id).toBe(rows.includes(valid) ? valid.id : undefined);
+        if (saved) {
+          expect(normalizePersistedQuotaState('xai', saved.data, 10, saved.identityFingerprint))
+            .toMatchObject({ quotaIdentityFingerprint: identity.trim() });
+        }
+      }
+    }
+  }
+});

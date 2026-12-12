@@ -40,9 +40,10 @@ const usageHistoryStartCursorValue = int64(1<<63 - 1)
 type usageStreamEvent = internalusage.Payload
 
 type usageHistoryCursor struct {
+	Generation        int64  `json:"generation,omitempty"`
 	SnapshotMaxID     int64  `json:"snapshot_max_id"`
 	MatchedTotal      int64  `json:"matched_total"`
-	BeforeTimestamp   int64  `json:"before_timestamp_ms"`
+	BeforeTimestamp   *int64 `json:"before_timestamp_ms"`
 	BeforeID          int64  `json:"before_id"`
 	FromMS            int64  `json:"from_ms,omitempty"`
 	ToMS              int64  `json:"to_ms,omitempty"`
@@ -91,85 +92,16 @@ func NewServer(cfg Config, store *Store) *Server {
 }
 
 func RegisterGinRoutes(group *gin.RouterGroup) {
-	server := defaultServer()
-	if server == nil {
-		group.GET("", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.GET("/export", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.POST("/import", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.POST("/reset", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.GET("/status", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.GET("/events", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.GET("/aggregates", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.GET("/account", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.GET("/stream", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.GET("/quota-cache", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.PUT("/quota-cache", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.DELETE("/quota-cache", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.GET("/model-prices", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.PUT("/model-prices", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.GET("/model-price-rules", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.PUT("/model-price-rules", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.DELETE("/model-price-rules", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.POST("/model-prices/sync", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.GET("/model-prices/sync-status", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.GET("/model-prices/models-dev/search", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.POST("/model-prices/recalculate", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.GET("/settings", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		group.PUT("/settings", func(c *gin.Context) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})
-		})
-		return
-	}
-	server.RegisterGinRoutes(group)
+	defaultServer().RegisterGinRoutes(group)
 }
 
 func (s *Server) RegisterGinRoutes(group *gin.RouterGroup) {
 	if s == nil || !s.cfg.Enabled {
-		registerUsageUnavailableRoutes(group)
+		message := "usage service is disabled"
+		if s == nil {
+			message = "usage service is not available"
+		}
+		registerUsageUnavailableRoutes(group, message)
 		return
 	}
 	group.GET("", s.handleUsage)
@@ -201,9 +133,9 @@ func (s *Server) RegisterGinRoutes(group *gin.RouterGroup) {
 	group.PUT("/settings", withBackupWriteBarrier(s.handleMonitoringSettingsPut))
 }
 
-func registerUsageUnavailableRoutes(group *gin.RouterGroup) {
+func registerUsageUnavailableRoutes(group *gin.RouterGroup, message string) {
 	unavailable := func(c *gin.Context) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is disabled"})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": message})
 	}
 	for _, path := range []string{"", "/export", "/webdav/backups", "/status", "/events", "/aggregates", "/account", "/stream", "/quota-cache", "/model-prices", "/model-price-rules", "/model-prices/sync-status", "/model-prices/models-dev/search", "/settings"} {
 		group.GET(path, unavailable)
@@ -437,7 +369,7 @@ func decodeUsageHistoryCursor(value string) (usageHistoryCursor, error) {
 	if err := json.Unmarshal(decoded, &cursor); err != nil {
 		return usageHistoryCursor{}, fmt.Errorf("invalid usage cursor")
 	}
-	if cursor.SnapshotMaxID <= 0 || cursor.BeforeTimestamp <= 0 || cursor.BeforeID <= 0 {
+	if cursor.SnapshotMaxID <= 0 || cursor.BeforeTimestamp == nil || cursor.BeforeID <= 0 || cursor.Generation < 0 || cursor.MatchedTotal < 0 {
 		return usageHistoryCursor{}, fmt.Errorf("invalid usage cursor")
 	}
 	return cursor, nil
@@ -456,11 +388,38 @@ func usageStatusFilter(value string) (*bool, string) {
 	}
 }
 
-func usageEventQueryOptionsFromCursor(cursor usageHistoryCursor, limit int) UsageEventQueryOptions {
-	failed, _ := usageStatusFilter(cursor.Status)
-	return UsageEventQueryOptions{
+func (s *Server) handleUsageHistoryEvents(c *gin.Context) {
+	limit := usageEventPageLimit(parseQueryInt(c, "limit", 100))
+	cursorValue := strings.TrimSpace(c.Query("cursor"))
+	var cursor usageHistoryCursor
+	if cursorValue != "" {
+		var err error
+		cursor, err = decodeUsageHistoryCursor(cursorValue)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	} else {
+		cursor = usageHistoryCursor{
+			FromMS:            parseQueryInt64(c, "from_ms", 0),
+			ToMS:              parseQueryInt64(c, "to_ms", 0),
+			Provider:          strings.TrimSpace(c.Query("provider")),
+			Model:             strings.TrimSpace(c.Query("model")),
+			AuthIndex:         strings.TrimSpace(c.Query("auth_index")),
+			SearchAuthIndexes: strings.TrimSpace(c.Query("search_auth_indexes")),
+			APIKeyHash:        strings.TrimSpace(c.Query("api_key_hash")),
+			APIKeyPolicyID:    strings.TrimSpace(c.Query("api_key_policy_id")),
+			ProfileID:         strings.TrimSpace(c.Query("profile_id")),
+			PolicyMode:        strings.TrimSpace(c.Query("policy_mode")),
+			Status:            c.Query("status"),
+			Search:            strings.TrimSpace(c.Query("search")),
+		}
+	}
+
+	failed, status := usageStatusFilter(cursor.Status)
+	cursor.Status = status
+	options := UsageEventQueryOptions{
 		SnapshotMaxID:     cursor.SnapshotMaxID,
-		BeforeTimestamp:   cursor.BeforeTimestamp,
 		BeforeID:          cursor.BeforeID,
 		FromMS:            cursor.FromMS,
 		ToMS:              cursor.ToMS,
@@ -476,144 +435,42 @@ func usageEventQueryOptionsFromCursor(cursor usageHistoryCursor, limit int) Usag
 		Search:            cursor.Search,
 		Limit:             limit,
 		MatchedTotal:      cursor.MatchedTotal,
-		SkipCount:         true,
 	}
-}
-
-func usageHistoryCursorFromOptions(options UsageEventQueryOptions, status string, matchedTotal int64, event internalusage.Event) usageHistoryCursor {
-	return usageHistoryCursor{
-		SnapshotMaxID:     options.SnapshotMaxID,
-		MatchedTotal:      matchedTotal,
-		BeforeTimestamp:   event.TimestampMS,
-		BeforeID:          event.ID,
-		FromMS:            options.FromMS,
-		ToMS:              options.ToMS,
-		Provider:          options.Provider,
-		Model:             options.Model,
-		AuthIndex:         options.AuthIndex,
-		SearchAuthIndexes: options.SearchAuthIndexes,
-		APIKeyHash:        options.APIKeyHash,
-		APIKeyPolicyID:    options.APIKeyPolicyID,
-		ProfileID:         options.ProfileID,
-		PolicyMode:        options.PolicyMode,
-		Status:            status,
-		Search:            options.Search,
+	if cursor.BeforeTimestamp != nil {
+		options.BeforeTimestamp = *cursor.BeforeTimestamp
 	}
-}
 
-func (s *Server) buildUsageHistoryPayload(
-	ctx context.Context,
-	page UsageEventQueryPage,
-	options UsageEventQueryOptions,
-	status string,
-	pageCursor string,
-	limit int,
-) (internalusage.Payload, error) {
-	payload := internalusage.BuildPayload(page.Events)
-	state, err := s.usageDatasetState(ctx)
+	page, snapshot, err := s.store.queryHistoryPage(c.Request.Context(), options, cursor.Generation)
+	if errors.Is(err, errUsageCursorExpired) {
+		c.JSON(http.StatusConflict, gin.H{"error": "usage_cursor_expired", "message": "Usage data changed. Reload the first page."})
+		return
+	}
 	if err != nil {
-		return internalusage.Payload{}, err
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
-	applyUsageDatasetState(&payload, state)
-	payload.DetailsLimit = int64(limit)
-	payload.DetailsLimited = page.HasMore
+
+	payload := usagePayloadWithDetailLimit(page.Events, limit, page.HasMore)
+	applyUsageDatasetState(&payload, snapshot.State)
 	payload.MatchedTotal = page.MatchedTotal
-	payload.SnapshotMaxID = options.SnapshotMaxID
-	payload.PageCursor = pageCursor
 	payload.HasMore = page.HasMore
-	if page.HasMore && len(page.Events) > 0 {
-		payload.NextCursor = encodeUsageHistoryCursor(usageHistoryCursorFromOptions(
-			options,
-			status,
-			page.MatchedTotal,
-			page.Events[len(page.Events)-1],
-		))
+	if cursorValue == "" {
+		start := usageHistoryStartCursorValue
+		cursor.SnapshotMaxID = snapshot.LatestID
+		cursor.BeforeTimestamp = &start
+		cursor.BeforeID = start
 	}
-	return payload, nil
-}
-
-func (s *Server) handleUsageHistoryEvents(c *gin.Context) {
-	limit := usageEventPageLimit(parseQueryInt(c, "limit", 100))
-	cursorValue := strings.TrimSpace(c.Query("cursor"))
-	status := ""
-	var options UsageEventQueryOptions
-	if cursorValue != "" {
-		cursor, err := decodeUsageHistoryCursor(cursorValue)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		options = usageEventQueryOptionsFromCursor(cursor, limit)
-		status = cursor.Status
-		page, err := s.store.QueryEvents(c.Request.Context(), options)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		payload, err := s.buildUsageHistoryPayload(
-			c.Request.Context(), page, options, status, cursorValue, limit,
-		)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, payload)
-		return
-	} else {
-		latestID, _, err := s.store.LatestCursor(c.Request.Context())
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		if latestID <= 0 {
-			payload := internalusage.BuildPayload(nil)
-			state, stateErr := s.usageDatasetState(c.Request.Context())
-			if stateErr != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": stateErr.Error()})
-				return
-			}
-			applyUsageDatasetState(&payload, state)
-			payload.DetailsLimit = int64(limit)
-			c.JSON(http.StatusOK, payload)
-			return
-		}
-		failed, normalizedStatus := usageStatusFilter(c.Query("status"))
-		status = normalizedStatus
-		options = UsageEventQueryOptions{
-			SnapshotMaxID:     latestID,
-			FromMS:            parseQueryInt64(c, "from_ms", 0),
-			ToMS:              parseQueryInt64(c, "to_ms", 0),
-			Provider:          strings.TrimSpace(c.Query("provider")),
-			Model:             strings.TrimSpace(c.Query("model")),
-			AuthIndex:         strings.TrimSpace(c.Query("auth_index")),
-			SearchAuthIndexes: strings.TrimSpace(c.Query("search_auth_indexes")),
-			APIKeyHash:        strings.TrimSpace(c.Query("api_key_hash")),
-			APIKeyPolicyID:    strings.TrimSpace(c.Query("api_key_policy_id")),
-			ProfileID:         strings.TrimSpace(c.Query("profile_id")),
-			PolicyMode:        strings.TrimSpace(c.Query("policy_mode")),
-			Failed:            failed,
-			Search:            strings.TrimSpace(c.Query("search")),
-			Limit:             limit,
-		}
+	payload.SnapshotMaxID = cursor.SnapshotMaxID
+	cursor.Generation = snapshot.State.Generation
+	cursor.MatchedTotal = page.MatchedTotal
+	if cursor.SnapshotMaxID > 0 {
+		payload.PageCursor = encodeUsageHistoryCursor(cursor)
 	}
-
-	page, err := s.store.QueryEvents(c.Request.Context(), options)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	pageCursor := encodeUsageHistoryCursor(usageHistoryCursorFromOptions(
-		options,
-		status,
-		page.MatchedTotal,
-		internalusage.Event{TimestampMS: usageHistoryStartCursorValue, ID: usageHistoryStartCursorValue},
-	))
-	payload, err := s.buildUsageHistoryPayload(
-		c.Request.Context(), page, options, status, pageCursor, limit,
-	)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
+	if page.HasMore {
+		last := &page.Events[len(page.Events)-1]
+		cursor.BeforeTimestamp = &last.TimestampMS
+		cursor.BeforeID = last.ID
+		payload.NextCursor = encodeUsageHistoryCursor(cursor)
 	}
 	c.JSON(http.StatusOK, payload)
 }

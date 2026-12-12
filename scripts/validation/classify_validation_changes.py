@@ -22,8 +22,7 @@ def is_documentation(path: str) -> bool:
     return (
         path == "docs"
         or path.startswith("docs/")
-        or name.startswith("README")
-        or name.startswith("LICENSE")
+        or name in {"README", "README.txt", "LICENSE", "LICENSE.txt"}
         or path.endswith(".md")
     )
 

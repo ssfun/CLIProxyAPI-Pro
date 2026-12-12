@@ -1531,3 +1531,49 @@ func TestHandleStatusIncludesDeadLetterSamples(t *testing.T) {
 		t.Fatalf("status queue payload = %+v, want observable queued event", payload)
 	}
 }
+
+func TestUsageHistoryExpiresAfterRetentionEvenWhenLatestIDSurvives(t *testing.T) {
+	store := openTestStore(t)
+	first := testUsageEvent(0, false, 1)
+	second := testUsageEvent(1, false, 1)
+	insertTestUsageEvents(t, store, first, second)
+	router := testUsageRouter(store)
+	get := func(query string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/usage/events?limit=1&"+query, nil))
+		return recorder
+	}
+	page := decodeUsagePayload(t, get("direction=before"))
+	if deleted, err := store.DeleteEventsBefore(context.Background(), second.TimestampMS); err != nil || deleted != 1 {
+		t.Fatalf("retention deleted %d: %v", deleted, err)
+	}
+	for _, cursor := range []string{page.PageCursor, page.NextCursor} {
+		if got := get("cursor=" + cursor); got.Code != http.StatusConflict {
+			t.Errorf("stale page status %d: %s", got.Code, got.Body)
+		}
+	}
+	fresh := decodeUsagePayload(t, get("direction=before"))
+	if fresh.SnapshotMaxID != page.SnapshotMaxID || fresh.Generation == page.Generation || fresh.MatchedTotal != 1 {
+		t.Fatalf("unexpected fresh page: %+v", fresh)
+	}
+}
+
+func TestUsageUnavailableRoutesMatchEnabledSurface(t *testing.T) {
+	active := testUsageRouter(openTestStore(t))
+	for _, message := range []string{"usage service is not available", "usage service is disabled"} {
+		router := gin.New()
+		group := router.Group("/usage")
+		if message == "usage service is disabled" {
+			NewServer(Config{}, nil).RegisterGinRoutes(group)
+		} else {
+			RegisterGinRoutes(group)
+		}
+		for _, route := range active.Routes() {
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(route.Method, route.Path, nil))
+			if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), message) {
+				t.Errorf("%s %s: got %d %s, want %s", route.Method, route.Path, recorder.Code, recorder.Body, message)
+			}
+		}
+	}
+}

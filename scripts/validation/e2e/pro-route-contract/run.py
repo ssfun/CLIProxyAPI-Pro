@@ -31,8 +31,11 @@ def require(condition, message):
 
 
 def digest(path):
+    sha = hashlib.sha256()
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        while chunk := stream.read(1024 * 1024):
+            sha.update(chunk)
+    return sha.hexdigest()
 
 
 def free_port():

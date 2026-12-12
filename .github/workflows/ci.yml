@@ -202,13 +202,13 @@ jobs:
             if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
               force_all=true
             else
-              git diff --name-only --diff-filter=ACDMRTUXB "${BASE_SHA}...${HEAD_SHA}" > "${paths_file}"
+              git diff --no-renames --name-only --diff-filter=ACDMRTUXB "${BASE_SHA}...${HEAD_SHA}" > "${paths_file}"
             fi
           elif [ "${EVENT_NAME}" = "push" ] && [ "${force_all}" = "false" ]; then
             previous_head_sha="$(jq -r '.head_sha' "${state_file}")"
             if git cat-file -e "${previous_head_sha}^{commit}" 2>/dev/null && \
                git merge-base --is-ancestor "${previous_head_sha}" "${HEAD_SHA}"; then
-              git diff --name-only --diff-filter=ACDMRTUXB \
+              git diff --no-renames --name-only --diff-filter=ACDMRTUXB \
                 "${previous_head_sha}..${HEAD_SHA}" > "${paths_file}"
             else
               force_all=true

@@ -1706,3 +1706,23 @@ func TestSetProSettingAndApplyLatestBlocksBackupImportUntilRuntimeApplied(t *tes
 		t.Fatal(err)
 	}
 }
+
+func TestAggregateBucketsContainEventAcrossEpoch(t *testing.T) {
+	store := openTestStore(t)
+	event := testUsageEvent(0, false, 1)
+	event.TimestampMS = 1000
+	event.Timestamp = time.UnixMilli(event.TimestampMS).UTC().Format(time.RFC3339)
+	insertTestUsageEvents(t, store, event)
+	for _, offset := range []int{-840, -90, -60, -1, 0, 1, 60, 840} {
+		for interval, width := range map[string]int64{"minute": 60000, "hour": 3600000, "day": 86400000} {
+			options := UsageAggregateOptions{Interval: interval, TimezoneOffsetMinutes: offset}
+			rows, err := store.UsageAggregates(context.Background(), options)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("aggregate %+v: %v %v", options, rows, err)
+			}
+			if start := rows[0].BucketStartMS; start > event.TimestampMS || event.TimestampMS >= start+width {
+				t.Errorf("%+v bucket %d excludes %d", options, start, event.TimestampMS)
+			}
+		}
+	}
+}

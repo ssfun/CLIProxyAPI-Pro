@@ -64,3 +64,19 @@ All Core and recorder processes are stopped on success or handled failure.
 This checks frontend API transport and restart hydration, not browser rendering,
 WebSocket framing, real provider refreshes, or all Pro mutations. Existing unit and
 browser tests cover those separate contracts.
+
+## Usage history
+
+Core validation also runs the history checks against its freshly built binary.
+The runner starts its own loopback server and imports and resets only a temporary
+SQLite database. The receipt contains the binary digest and completed checks.
+
+```sh
+python3 scripts/validation/e2e/pro-route-contract/usage_history.py \
+  --binary /absolute/path/to/cli-proxy-api --output /tmp/usage-history.json
+```
+
+The checks cover tied and nonpositive timestamps, Unicode search, day and hour
+boundaries, duplicate imports, malformed cursors, legacy cursors and reset conflicts.
+They also verify that restarting with a stale persisted count repairs the summary
+and expires old cursors, while an ordinary restart preserves the new cursor.

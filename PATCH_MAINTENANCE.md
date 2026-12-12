@@ -215,6 +215,12 @@ FailedBuild diagnostics retain their exact import IDs; legacy package summaries
 require the matching package failure and do not treat arbitrary test logs as
 compiler failures.
 
+For failures with matching package and test names, the comparator also checks
+for new panic, fatal error, timeout, data race and Go test assertion locations.
+It scans the entire output for these markers, including lines beyond the
+diagnostic display limit. Failures with the same markers can still have
+different causes. Inspect the JSON logs when diagnosing them.
+
 Validation entry points remain `scripts/validation/repo.sh` and
 `VALIDATION_RACE=1 VALIDATION_STATICCHECK=1 VALIDATION_INSPECTION_E2E=1
 bash scripts/validation/core.sh <clean-upstream>`. The generated diagnostics and

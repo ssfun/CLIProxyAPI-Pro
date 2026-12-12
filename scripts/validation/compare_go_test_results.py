@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -12,7 +13,28 @@ from pathlib import Path
 Failure = tuple[str, str]
 
 
-def read_failures(path: Path) -> tuple[
+# Only retain explicit failure markers, independently of truncated display logs.
+# Durations, addresses and temporary directories vary across the two checkouts.
+ASSERTION = re.compile(r"(?:.*[/\\])?([^/\\\s:]+_test\.go:\d+):\s*.*\b(?:got|want|expected|actual)\b", re.I)
+
+
+def failure_markers(line: str) -> set[str]:
+    markers = set()
+    line = line.strip()
+    if line == "WARNING: DATA RACE" or "race detected during execution of test" in line:
+        markers.add("data race")
+    if line.startswith("panic:"):
+        markers.add("panic")
+    if line.startswith("fatal error:"):
+        markers.add("fatal error")
+    if re.search(r"\b(?:test timed out after|context deadline exceeded|timeout$)\b", line, re.I):
+        markers.add("timeout")
+    if match := ASSERTION.match(line):
+        markers.add(match.group(1))
+    return markers
+
+
+def read_failures(path: Path, markers: dict[Failure, set[str]] | None = None) -> tuple[
     set[Failure], dict[Failure, list[str]], dict[str, list[str]]
 ]:
     failures: set[Failure] = set()
@@ -50,6 +72,11 @@ def read_failures(path: Path) -> tuple[
             legacy_build_summaries.pop(package, None)
 
         if action == "output" and event.get("Output"):
+            if markers is not None:
+                for line in str(event["Output"]).splitlines():
+                    found = failure_markers(line)
+                    if found:
+                        markers.setdefault(key, set()).update(found)
             if len(output[key]) < 24:
                 output[key].append(str(event["Output"]).rstrip())
             # Older Go (also gotestjsonbuildtext=1) has no build events or
@@ -102,8 +129,10 @@ def print_build_failures(failures: dict[str, list[str]]) -> None:
 
 
 def compare(baseline_path: Path, candidate_path: Path) -> int:
-    baseline, _, baseline_build_failures = read_failures(baseline_path)
-    candidate, candidate_output, candidate_build_failures = read_failures(candidate_path)
+    baseline_markers: dict[Failure, set[str]] = {}
+    candidate_markers: dict[Failure, set[str]] = {}
+    baseline, _, baseline_build_failures = read_failures(baseline_path, baseline_markers)
+    candidate, candidate_output, candidate_build_failures = read_failures(candidate_path, candidate_markers)
     baseline_command_failures = sorted(
         failure for failure in baseline if failure[0].startswith("[command:")
     )
@@ -129,7 +158,10 @@ def compare(baseline_path: Path, candidate_path: Path) -> int:
         print_build_failures(candidate_build_failures)
         return 1
 
-    new_failures = sorted(candidate - baseline)
+    new_failures = sorted(
+        key for key in candidate
+        if key not in baseline or candidate_markers.get(key, set()) - baseline_markers.get(key, set())
+    )
 
     print(
         f"Go test baseline comparison: baseline failures={len(baseline)}, "
@@ -143,6 +175,9 @@ def compare(baseline_path: Path, candidate_path: Path) -> int:
     print("New failures introduced after applying CLIProxyAPI Pro customizations:")
     for failure in new_failures:
         print(f"  - {format_failure(failure)}")
+        if failure in baseline:
+            added = candidate_markers[failure] - baseline_markers.get(failure, set())
+            print("      new failure evidence: " + ", ".join(sorted(added)))
         for line in candidate_output.get(failure, []):
             if line:
                 print(f"      {line}")

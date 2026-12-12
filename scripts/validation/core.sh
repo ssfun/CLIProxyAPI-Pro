@@ -455,6 +455,9 @@ else
 fi
 
 run_timed "CGO and non-CGO builds" build_candidate
+run_timed "usage history HTTP properties" \
+  python3 "${repo_root}/scripts/validation/e2e/pro-route-contract/usage_history.py" \
+    --binary "${build_tmp}/cli-proxy-api" --output "${validation_tmp}/usage-history.json"
 credits_e2e_args=(--src "${upstream_root}" --output "${validation_tmp}/antigravity-credits-recovery")
 if [[ "${VALIDATION_RACE:-0}" == "1" ]]; then
   credits_e2e_args+=(--race)

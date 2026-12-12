@@ -1031,18 +1031,20 @@ func (s *Store) insertEvents(ctx context.Context, events []internalusage.Event) 
 }
 
 func (s *Store) ensureUsageSummary() error {
-	snapshot, err := s.readUsageSummarySnapshot(context.Background())
-	if err != nil && err != sql.ErrNoRows {
+	// Check both values in one snapshot at startup. A non-latest row can
+	// disappear without changing max(id). Keep COUNT(*) a separate subquery
+	// so SQLite can count index entries without materializing event rows.
+	ctx := context.Background()
+	var valid bool
+	err := s.executor(ctx).QueryRowContext(ctx, `select exists(
+		select 1 from usage_summary where id = 1
+		and latest_event_id = (select coalesce(max(id), 0) from usage_events)
+		and total_requests = (select count(*) from usage_events)
+	)`).Scan(&valid)
+	if err != nil || valid {
 		return err
 	}
-	latestID, _, cursorErr := s.LatestCursor(context.Background())
-	if cursorErr != nil {
-		return cursorErr
-	}
-	if err == sql.ErrNoRows || snapshot.LatestID != latestID {
-		return s.rebuildUsageSummary(context.Background())
-	}
-	return nil
+	return s.rebuildUsageSummary(ctx)
 }
 
 func (s *Store) readUsageSummarySnapshot(ctx context.Context) (usageSummarySnapshot, error) {
@@ -1115,42 +1117,26 @@ func (s *Store) applyUsageSummaryDelta(ctx context.Context, tx sqlTransaction, l
 }
 
 func (s *Store) rebuildUsageSummary(ctx context.Context) error {
-	var latestID sql.NullInt64
-	var totalRequests, successCount, failureCount, totalTokens sql.NullInt64
-	if err := s.executor(ctx).QueryRowContext(ctx, `select
-		coalesce(max(id), 0),
-		count(*),
+	// Recompute and publish atomically. A changed event set invalidates
+	// history cursors, while recalculating token totals alone does not.
+	_, err := s.executor(ctx).ExecContext(ctx, `insert into usage_summary(
+		id, latest_event_id, total_requests, success_count, failure_count,
+		total_tokens, generation, reset_at_ms, updated_at_ms
+	) select 1, coalesce(max(id), 0), count(*),
 		coalesce(sum(case when failed = 0 then 1 else 0 end), 0),
 		coalesce(sum(case when failed != 0 then 1 else 0 end), 0),
-		coalesce(sum(total_tokens), 0)
-		from usage_events`).Scan(&latestID, &totalRequests, &successCount, &failureCount, &totalTokens); err != nil {
-		return err
-	}
-	_, err := s.executor(ctx).ExecContext(ctx, `insert into usage_summary(
-		id,
-		latest_event_id,
-		total_requests,
-		success_count,
-		failure_count,
-		total_tokens,
-		generation,
-		reset_at_ms,
-		updated_at_ms
-	) values(1, ?, ?, ?, ?, ?, 1, 0, ?)
+		coalesce(sum(total_tokens), 0), 1, 0, ?
+	from usage_events where true
 	on conflict(id) do update set
+		generation = usage_summary.generation + case when
+			usage_summary.latest_event_id != excluded.latest_event_id or
+			usage_summary.total_requests != excluded.total_requests then 1 else 0 end,
 		latest_event_id = excluded.latest_event_id,
 		total_requests = excluded.total_requests,
 		success_count = excluded.success_count,
 		failure_count = excluded.failure_count,
 		total_tokens = excluded.total_tokens,
-		updated_at_ms = excluded.updated_at_ms`,
-		latestID.Int64,
-		totalRequests.Int64,
-		successCount.Int64,
-		failureCount.Int64,
-		totalTokens.Int64,
-		time.Now().UnixMilli(),
-	)
+		updated_at_ms = excluded.updated_at_ms`, time.Now().UnixMilli())
 	if err == nil {
 		s.invalidateUsageSummaryCache()
 	}
@@ -1312,9 +1298,10 @@ func appendUsageEventQueryFilters(options UsageEventQueryOptions, includeCursor 
 		wheres = append(wheres, `id <= ?`)
 		args = append(args, options.SnapshotMaxID)
 	}
-	if includeCursor && options.BeforeTimestamp > 0 && options.BeforeID > 0 {
-		wheres = append(wheres, `(timestamp_ms < ? or (timestamp_ms = ? and id < ?))`)
-		args = append(args, options.BeforeTimestamp, options.BeforeTimestamp, options.BeforeID)
+	// A valid ID distinguishes a cursor from the first page, even at or before the Unix epoch.
+	if includeCursor && options.BeforeID > 0 {
+		wheres = append(wheres, `(timestamp_ms, id) < (?, ?)`)
+		args = append(args, options.BeforeTimestamp, options.BeforeID)
 	}
 	if options.FromMS > 0 {
 		wheres = append(wheres, `timestamp_ms >= ?`)
@@ -1368,12 +1355,12 @@ func appendUsageEventQueryFilters(options UsageEventQueryOptions, includeCursor 
 	}
 	searchPredicates := make([]string, 0, 2)
 	searchArgs := make([]any, 0, 101)
-	if value := strings.ToLower(strings.TrimSpace(options.Search)); value != "" {
+	if value := strings.TrimSpace(options.Search); value != "" {
 		searchRunes := []rune(value)
 		if len(searchRunes) > 200 {
 			value = string(searchRunes[:200])
 		}
-		searchPredicates = append(searchPredicates, `instr(lower(
+		searchPredicates = append(searchPredicates, `instr(pro_search_text(
 			coalesce(request_id, '') || char(10) || coalesce(provider, '') || char(10) ||
 			coalesce(executor_type, '') || char(10) || coalesce(model, '') || char(10) ||
 			coalesce(alias, '') || char(10) || coalesce(endpoint, '') || char(10) ||
@@ -1387,7 +1374,7 @@ func appendUsageEventQueryFilters(options UsageEventQueryOptions, includeCursor 
 			coalesce(x_forwarded_for, '') || char(10) || coalesce(user_agent, '') || char(10) ||
 			coalesce(error_code, '') || char(10) ||
 			coalesce(error_message, '') || char(10) || coalesce(upstream_request_id, '')
-		), ?) > 0`)
+		), pro_search_text(?)) > 0`)
 		searchArgs = append(searchArgs, value)
 	}
 	if values := splitUsageEventFilterValues(options.SearchAuthIndexes, 100); len(values) > 0 {
@@ -1428,6 +1415,68 @@ func usageEventQueryWhere(wheres []string) string {
 		return ""
 	}
 	return ` where ` + strings.Join(wheres, ` and `)
+}
+
+var errUsageCursorExpired = errors.New("usage cursor expired")
+
+// Only an unfiltered first page can use the maintained summary. Separate
+// min/max subqueries can seek to the two ends of the timestamp index.
+func (s *Store) historyCoversAll(ctx context.Context, options UsageEventQueryOptions) (bool, error) {
+	from, to := options.FromMS, options.ToMS
+	options.FromMS, options.ToMS = 0, 0
+	if filters, _ := appendUsageEventQueryFilters(options, false); len(filters) > 0 {
+		return false, nil
+	}
+	if from <= 0 && to <= 0 {
+		return true, nil
+	}
+	var first, last int64
+	err := s.executor(ctx).QueryRowContext(ctx, `select
+		(select min(timestamp_ms) from usage_events),
+		(select max(timestamp_ms) from usage_events)`).Scan(&first, &last)
+	return (from <= 0 || from <= first) && (to <= 0 || to >= last), err
+}
+
+// Read the generation, high-water mark, count and rows from one SQLite snapshot.
+// A concurrent reset or retention pass must never relabel an older page.
+func (s *Store) queryHistoryPage(ctx context.Context, options UsageEventQueryOptions, generation int64) (UsageEventQueryPage, usageSummarySnapshot, error) {
+	tx, err := s.beginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return UsageEventQueryPage{}, usageSummarySnapshot{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	ctx = context.WithValue(ctx, storeTransactionContextKey{}, &storeTransactionContext{tx: tx.Tx})
+	snapshot, err := s.readUsageSummarySnapshot(ctx)
+	if err != nil {
+		return UsageEventQueryPage{}, snapshot, err
+	}
+	if generation > 0 && generation != snapshot.State.Generation {
+		return UsageEventQueryPage{}, snapshot, errUsageCursorExpired
+	}
+	// Older clients may send a cursor without a generation. Keep its boundary
+	// and filters, but recount instead of trusting a potentially stale total.
+	options.SkipCount = generation > 0
+	if options.SnapshotMaxID == 0 {
+		latest, _, err := s.LatestCursor(ctx)
+		if err != nil || latest == 0 {
+			snapshot.LatestID = latest
+			return UsageEventQueryPage{}, snapshot, err
+		}
+		if latest == snapshot.LatestID {
+			coversAll, err := s.historyCoversAll(ctx, options)
+			if err != nil {
+				return UsageEventQueryPage{}, snapshot, err
+			}
+			if coversAll {
+				options.SkipCount = true
+				options.MatchedTotal = snapshot.Summary.TotalRequests
+			}
+		}
+		snapshot.LatestID = latest
+		options.SnapshotMaxID = latest
+	}
+	page, err := s.QueryEvents(ctx, options)
+	return page, snapshot, err
 }
 
 func (s *Store) QueryEvents(ctx context.Context, options UsageEventQueryOptions) (UsageEventQueryPage, error) {
@@ -1608,6 +1657,10 @@ func redactDeadLetterPayload(payload string) string {
 	return internalusage.ScrubDiagnosticPayload(payload)
 }
 
+// SQLite integer division truncates toward zero. Normalize the remainder so
+// buckets start at or before the event even for negative local timestamps.
+const fixedOffsetBucket = `timestamp_ms - (((timestamp_ms + ?) % ? + ?) % ?)`
+
 func (s *Store) UsageAggregates(ctx context.Context, options UsageAggregateOptions) ([]UsageAggregateBucket, error) {
 	intervalMs := aggregateIntervalMS(options.Interval)
 	if intervalMs < 0 {
@@ -1631,8 +1684,8 @@ func (s *Store) UsageAggregates(ctx context.Context, options UsageAggregateOptio
 			args = append(args, intervalMs, timezoneName)
 		} else {
 			offsetMs := int64(options.TimezoneOffsetMinutes) * int64(time.Minute/time.Millisecond)
-			selects = append(selects, `((timestamp_ms + ?) / ?) * ? - ? as bucket_start_ms`)
-			args = append(args, offsetMs, intervalMs, intervalMs, offsetMs)
+			selects = append(selects, fixedOffsetBucket+` as bucket_start_ms`)
+			args = append(args, offsetMs, intervalMs, intervalMs, intervalMs)
 		}
 	}
 	for _, group := range normalizeAggregateGroups(options.GroupBy) {
@@ -1876,8 +1929,8 @@ func (s *Store) AccountUsage(ctx context.Context, options AccountUsageOptions) (
 		detail.P95LatencyMS = &p95
 	}
 
-	dayBucketExpression := `((timestamp_ms + ?) / ?) * ? - ?`
-	dayArgs := []any{offsetMS, dayMS, dayMS, offsetMS}
+	dayBucketExpression := fixedOffsetBucket
+	dayArgs := []any{offsetMS, dayMS, dayMS, dayMS}
 	if timezoneName := strings.TrimSpace(options.TimezoneName); timezoneName != "" {
 		dayBucketExpression = `pro_tz_bucket_start_ms(timestamp_ms, ?, ?)`
 		dayArgs = []any{dayMS, timezoneName}

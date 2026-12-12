@@ -118,17 +118,18 @@ export function useRealtimeLogData({
     try {
       const result = await loadEventPage({ ...buildFilters(), cursor, signal: controller.signal });
       if (requestIdRef.current !== requestId) return false;
+      const resolvedPage = result.resetPage ? 1 : nextPage;
       pendingScrollSnapshotRef.current = scrollSnapshot;
       setUsage(result.usage);
       setMatchedTotal(result.matchedTotal);
       setNextCursor(result.nextCursor);
       setSnapshotMaxId(result.snapshotMaxId);
       setPageCursors((current) => {
-        const next = current.slice(0, Math.max(nextPage, 1));
-        next[nextPage - 1] = result.pageCursor;
+        const next = current.slice(0, resolvedPage);
+        next[resolvedPage - 1] = result.pageCursor;
         return next;
       });
-      setPage(nextPage);
+      setPage(resolvedPage);
       return true;
     } catch (reason) {
       if (requestIdRef.current !== requestId || controller.signal.aborted) return false;
@@ -155,12 +156,13 @@ export function useRealtimeLogData({
     await fetchPage(page + 1, nextCursor, 'top');
   }, [fetchPage, loading, nextCursor, page]);
 
-  const pendingEventCount = usage !== null ? Math.max(latestId - snapshotMaxId, 0) : 0;
+  // Ignored duplicate inserts can consume an ID. It only tells us that data advanced.
+  const hasPendingEvents = usage !== null && latestId > snapshotMaxId;
   const autoRefreshPaused = page !== 1 || !followEnabled || !atTop || detailsOpen;
   const canAutoRefresh = connectionStatus === 'connected'
     && page === 1
     && !loading
-    && pendingEventCount > 0
+    && hasPendingEvents
     && !autoRefreshPaused;
 
   useLayoutEffect(() => {
@@ -210,7 +212,7 @@ export function useRealtimeLogData({
       void refresh('top');
     }, REALTIME_LOG_AUTO_REFRESH_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [canAutoRefresh, pendingEventCount, refresh]);
+  }, [canAutoRefresh, refresh]);
 
   useEffect(() => () => {
     requestIdRef.current += 1;
@@ -224,7 +226,7 @@ export function useRealtimeLogData({
     snapshotMaxId,
     loading,
     error,
-    pendingEventCount,
+    hasPendingEvents,
     autoRefreshPaused,
     wrapperRef,
     handleScroll,

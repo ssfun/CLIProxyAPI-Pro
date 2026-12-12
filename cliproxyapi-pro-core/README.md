@@ -75,6 +75,8 @@ detail 还会保留 upstream `ClientRequestMetadata` 提供的 `client_ip`、`x_
 
 历史 `/usage/events` 分页支持 `from_ms`、`to_ms`、`provider`、`model`、`auth_index`、`api_key_hash`、`status` 和 `search`。可选的逗号分隔 `search_auth_indexes` 会与原始事件文本 `search` 按 OR 联合，其他结构化过滤条件仍按 AND 叠加；首个响应返回的稳定快照 cursor 会在后续页面保留完整过滤范围。
 
+历史分页的 `page_cursor` 和 `next_cursor` 由服务端生成，客户端应原样传回。重置或按保留期清理数据后，过期游标返回 HTTP 409 和 `error: usage_cursor_expired`。客户端应保留原筛选条件，去掉游标并以 `direction=before` 重新加载首页。缺少代次的旧游标仍可读取，服务端会重新计算匹配总数。事件 ID 允许跳号，不能用两个 ID 的差值计算新增条数。文本搜索使用 Unicode 大小写折叠与 NFC 规范化。启动时会校验事件总数和最大 ID，发现与持久化摘要不一致时重建摘要并使已有代次的游标过期。
+
 `/usage/aggregates` 支持 `from_ms`、`to_ms`、`interval=minute|hour|day|all`、`group_by=provider,model,endpoint,api_key_hash`、`api_key_hash` 和 `timezone_offset_minutes`。响应同时返回 `latest_id`、`snapshot_at_ms` 和逐事件累加的 `estimatedCost`，避免使用聚合 Token 错选上下文价格阶梯。
 
 `/usage/account` 必须传入精确 `auth_index`，支持 `days=7|30|90|0`（`0` 表示全部）和 `timezone_offset_minutes`。响应包含每日趋势、模型与 API key 分布、费用覆盖率、延迟/TTFT/P95、流式占比，以及基于真实零基 `attempt_index` 的重试次数和样本覆盖率；历史事件没有尝试序号时保持未知，不根据 `Retry-After` 推断。

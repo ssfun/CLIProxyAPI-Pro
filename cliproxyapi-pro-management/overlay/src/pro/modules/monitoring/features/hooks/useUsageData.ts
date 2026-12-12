@@ -66,6 +66,7 @@ export type UsageEventPageFilters = {
 };
 
 export type UsageEventPage = {
+  resetPage: boolean;
   usage: UsagePayload;
   matchedTotal: number;
   pageCursor: string;
@@ -374,9 +375,8 @@ const USAGE_INCREMENTAL_LIMIT = 3000;
 const USAGE_INCREMENTAL_FLUSH_DELAY_MS = 150;
 const USAGE_EVENT_PAGE_LIMIT = 100;
 
-const loadUsageEventPage = async (filters: UsageEventPageFilters): Promise<UsageEventPage> => {
-  const cursor = filters.cursor?.trim() ?? '';
-  const payload = await apiClient.get<UsagePayload>('/usage/events', {
+const requestUsageEventPage = (filters: UsageEventPageFilters, cursor: string) =>
+  apiClient.get<UsagePayload>('/usage/events', {
     signal: filters.signal,
     params: cursor
       ? { cursor, limit: filters.limit ?? USAGE_EVENT_PAGE_LIMIT }
@@ -395,10 +395,27 @@ const loadUsageEventPage = async (filters: UsageEventPageFilters): Promise<Usage
           search: filters.search?.trim() || undefined,
         },
   });
+
+export const loadUsageEventPage = async (filters: UsageEventPageFilters): Promise<UsageEventPage> => {
+  const revision = apiClient.getConnectionRevision();
+  const cursor = filters.cursor?.trim() ?? '';
+  let payload: UsagePayload;
+  let resetPage = false;
+  try {
+    payload = await requestUsageEventPage(filters, cursor);
+  } catch (error) {
+    if (!cursor || filters.signal?.aborted || !isRecordValue(error)
+      || error.status !== 409 || error.apiCode !== 'usage_cursor_expired') throw error;
+    // Retry once in the original connection, preserving all filters and cancellation.
+    apiClient.assertConnectionRevision(revision);
+    resetPage = true;
+    payload = await requestUsageEventPage(filters, '');
+  }
   return {
+    resetPage,
     usage: payload ?? { apis: {} },
     matchedTotal: toNumber(payload?.matched_total),
-    pageCursor: typeof payload?.page_cursor === 'string' ? payload.page_cursor : cursor,
+    pageCursor: typeof payload?.page_cursor === 'string' ? payload.page_cursor : (resetPage ? '' : cursor),
     nextCursor: typeof payload?.next_cursor === 'string' ? payload.next_cursor : '',
     hasMore: Boolean(payload?.has_more),
     snapshotMaxId: toNumber(payload?.snapshot_max_id),

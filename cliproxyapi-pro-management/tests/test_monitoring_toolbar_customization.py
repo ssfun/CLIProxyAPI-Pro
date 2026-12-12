@@ -149,7 +149,12 @@ class MonitoringToolbarCustomizationTest(unittest.TestCase):
         source = PAGE_PATH.read_text()
         styles = read_monitoring_styles()
 
-        self.assertIn("pendingRealtimeEventCount > 0 && realtimeLogAutoRefreshPaused", source)
+        self.assertIn("hasPendingRealtimeEvents && realtimeLogAutoRefreshPaused", source)
+        hook = REALTIME_HOOK_PATH.read_text()
+        self.assertNotIn("latestId - snapshotMaxId", hook)
+        self.assertIn("latestId > snapshotMaxId", hook)
+        for locale in json.loads(LOCALES_PATH.read_text()).values():
+            self.assertNotIn("{{count}}", locale["monitoring"]["request_events_new_available"])
         self.assertIn("className={styles.realtimeTableShell}", source)
         self.assertIn("height: min(620px, 68vh);", styles)
         self.assertIn(".realtimeUpdateBar {\n  position: absolute;", styles)

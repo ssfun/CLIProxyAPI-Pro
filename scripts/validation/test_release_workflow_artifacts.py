@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -83,6 +84,16 @@ class ReleaseWorkflowArtifactTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
             )
+
+    def test_every_platform_build_step_is_reachable(self):
+        workflow = (WORKFLOWS / "release-core.yml").read_text()
+        for job in ("build-core-other", "build-core-linux"):
+            body = workflow.split(f"  {job}:\n", 1)[1]
+            matrix, steps = body.split("    steps:\n", 1)
+            kinds = set(re.findall(r"^ +kind: ([a-z-]+)$", matrix, re.M))
+            targets = set(re.findall(r"matrix.kind == '([a-z-]+)'", re.split(r"^  [a-z-]+:", steps, flags=re.M)[0]))
+            self.assertTrue(kinds)
+            self.assertEqual(targets, kinds, job)
 
     def test_core_release_validates_the_pinned_release_models_data(self) -> None:
         workflow = (WORKFLOWS / "release-core.yml").read_text()

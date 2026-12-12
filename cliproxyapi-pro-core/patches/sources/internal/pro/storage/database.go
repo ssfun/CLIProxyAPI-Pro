@@ -13,6 +13,8 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 	"modernc.org/sqlite"
 )
 
@@ -21,6 +23,18 @@ const timezoneBucketFunction = "pro_tz_bucket_start_ms"
 var timezoneLocations sync.Map
 
 func init() {
+	// SQLite lower() only handles ASCII. Fold and normalize both operands
+	// at query time so existing databases need no migration.
+	fold := cases.Fold()
+	sqlite.MustRegisterDeterministicScalarFunction("pro_search_text", 1,
+		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			text, ok := args[0].(string)
+			if !ok {
+				return nil, errors.New("search input must be text")
+			}
+			return norm.NFC.String(fold.String(text)), nil
+		},
+	)
 	sqlite.MustRegisterDeterministicScalarFunction(
 		timezoneBucketFunction,
 		3,
@@ -55,7 +69,11 @@ func init() {
 			}
 			_, offsetSeconds := localTime.Zone()
 			offsetMS := int64(offsetSeconds) * int64(time.Second/time.Millisecond)
-			return ((timestampMS + offsetMS) / intervalMS * intervalMS) - offsetMS, nil
+			remainder := (timestampMS + offsetMS) % intervalMS
+			if remainder < 0 {
+				remainder += intervalMS
+			}
+			return timestampMS - remainder, nil
 		},
 	)
 }

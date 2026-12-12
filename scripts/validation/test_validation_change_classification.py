@@ -1,5 +1,9 @@
 import importlib.util
+import re
+import shlex
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -18,6 +22,43 @@ class ValidationChangeClassificationTests(unittest.TestCase):
         self.assertFalse(decision.core)
         self.assertFalse(decision.management)
         self.assertFalse(decision.source_image)
+
+    def test_document_names_do_not_hide_source_files(self):
+        for name in ("READMEPanel.tsx", "LICENSE.ts", "README.sh"):
+            self.assertTrue(CLASSIFIER.classify(["cliproxyapi-pro-management/" + name]).management)
+        for name in ("README", "LICENSE", "LICENSE.txt", "README_EN.md"):
+            self.assertFalse(CLASSIFIER.classify([name]).core)
+
+    def test_both_workflow_diffs_preserve_component_removals(self):
+        workflow = (MODULE_PATH.parents[2] / ".github/workflows/ci.yml").read_text()
+        commands = re.findall(r'git diff ([^"]+) "\$\{(?:BASE_SHA|previous_head_sha)\}',
+                              " ".join(workflow.replace(chr(92) + "\n", "").split()))
+        self.assertEqual(len(commands), 2)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+            git("init", "-q")
+            core, ui = "cliproxyapi-pro-core", "cliproxyapi-pro-management"
+            for left, right, expected in [
+                (core, ui, (True, True)), (ui, core, (True, True)),
+                (core, "docs", (True, False)), (ui, ui, (False, True)),
+            ]:
+                (root / left).mkdir(exist_ok=True)
+                (root / right).mkdir(exist_ok=True)
+                old, new = left + "/source.txt", right + "/moved.txt"
+                (root / old).write_text("moved file")
+                git("add", old)
+                before = git("write-tree")
+                git("mv", old, new)
+                after = git("write-tree")
+                for command in commands:
+                    names = git("-c", "diff.renames=true", "diff", *shlex.split(command), before, after)
+                    decision = CLASSIFIER.classify(names.splitlines())
+                    self.assertEqual((decision.core, decision.management), expected, (left, right, command))
+                git("rm", "-q", "-f", new)
 
     def test_management_change_is_scoped(self) -> None:
         decision = CLASSIFIER.classify(

@@ -114,3 +114,29 @@ describe('shared monitoring time range', () => {
     expect(timeRangeCoversElapsedLocalToday(createPresetTimeRange('today'), now)).toBe(true);
   });
 });
+
+// 22c4c33 and 3cbc9c3
+test('custom windows expand to whole minutes and only complete local days qualify', () => {
+  for (const start of [0, 1, 1000, 59999, 60000, 61000, 1770000000000]) {
+    for (const span of [0, 1, 1000, 59999, 60000, 86400000]) {
+      const end = start + span;
+      const bounds = { fromMs: start - start % 60000, toMs: end + 59999 - end % 60000 };
+      expect(normalizeCustomTimeRange(start, end)).toEqual(bounds);
+      expect(normalizeCustomTimeRange(bounds.fromMs, bounds.toMs)).toEqual(bounds);
+    }
+  }
+  for (const date of [new Date(2024, 1, 29), new Date(2026, 0, 1), new Date(2026, 11, 31)]) {
+    const start = date.getTime();
+    for (const minute of [1, 60, 720, 1439]) {
+      const now = start + minute * 60000 + 500;
+      for (const left of [-60, 0, 1, minute, minute + 1]) {
+        for (const right of [-1, 0, minute - 1, minute, minute + 1, 1441]) {
+          if (right < left) continue;
+          const range = { fromMs: start + left * 60000, toMs: start + (right + 1) * 60000 - 1 };
+          expect(timeRangeCoversElapsedLocalToday({ type: 'custom', range }, now))
+            .toBe(left <= 0 && right >= minute);
+        }
+      }
+    }
+  }
+});

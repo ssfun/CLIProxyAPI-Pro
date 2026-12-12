@@ -491,7 +491,7 @@ export function MonitoringCenterPage() {
     nextCursor: realtimeLogNextCursor,
     loading: realtimeLogLoading,
     error: realtimeLogError,
-    pendingEventCount: pendingRealtimeEventCount,
+    hasPendingEvents: hasPendingRealtimeEvents,
     autoRefreshPaused: realtimeLogAutoRefreshPaused,
     wrapperRef: realtimeLogWrapperRef,
     handleScroll: handleRealtimeLogScroll,
@@ -1780,13 +1780,12 @@ export function MonitoringCenterPage() {
         </div>
 
         <div className={styles.realtimeTableShell}>
-          {pendingRealtimeEventCount > 0 && realtimeLogAutoRefreshPaused ? (
+          {hasPendingRealtimeEvents && realtimeLogAutoRefreshPaused ? (
             <div className={styles.realtimeUpdateBar} role="status" aria-live="polite">
               <div className={styles.realtimeUpdateCopy}>
                 <strong>
                   {t('monitoring.request_events_new_available', {
-                    count: pendingRealtimeEventCount,
-                    defaultValue: `${pendingRealtimeEventCount} new events available`,
+                    defaultValue: 'New events available',
                   })}
                 </strong>
                 <span>{t('monitoring.request_events_paused_hint')}</span>

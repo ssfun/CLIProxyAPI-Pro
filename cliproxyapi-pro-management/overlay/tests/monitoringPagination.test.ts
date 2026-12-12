@@ -13,10 +13,16 @@ describe('monitoring pagination', () => {
   });
 
   test('normalizes select values to a supported page size', () => {
-    expect(normalizeProPageSize('50')).toBe(50);
-    expect(normalizeProPageSize(100)).toBe(100);
-    expect(normalizeProPageSize('500')).toBe(500);
-    expect(normalizeProPageSize('25')).toBe(DEFAULT_PRO_PAGE_SIZE);
+    // 64e566b and b18ccd2
+    for (let size = -5; size <= 505; size++) {
+      const expected = [20, 50, 100, 500].includes(size) ? size : 50;
+      for (const value of [size, String(size)]) {
+        expect(normalizeProPageSize(value)).toBe(expected);
+        expect(normalizeProPageSize(normalizeProPageSize(value))).toBe(expected);
+      }
+    }
+    for (const value of [' 500', '0500']) expect(normalizeProPageSize(value)).toBe(500);
+    for (const value of ['', 'none', '-1']) expect(normalizeProPageSize(value)).toBe(50);
   });
 
   test('provides localized fallback copy when runtime locale keys are unavailable', () => {
