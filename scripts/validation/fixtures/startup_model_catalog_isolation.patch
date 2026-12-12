@@ -1,0 +1,18 @@
+diff --git a/sdk/cliproxy/service_run_startup_race_test.go b/sdk/cliproxy/service_run_startup_race_test.go
+--- a/sdk/cliproxy/service_run_startup_race_test.go
++++ b/sdk/cliproxy/service_run_startup_race_test.go
+@@ -89,10 +89,14 @@ func TestServiceRun_WatcherReloadConcurrentWithStartupModelRegistration_Issue6583(t *testing.T) {
+ 	}
+ 
++	// A remote catalog refresh can outlive Run and race with registration hook cleanup.
++	internalregistry.SetLocalModelCatalogs(true)
+ 	reg := internalregistry.GetGlobalRegistry()
+ 	secondAuthID := "codex-added-during-batch-6583"
+ 	reg.UnregisterClient(fileName)
+ 	reg.UnregisterClient(secondAuthID)
+ 	t.Cleanup(func() {
++		internalregistry.SetModelRefreshCallback(nil)
++		internalregistry.SetLocalModelCatalogs(false)
+ 		reg.UnregisterClient(fileName)
+ 		reg.UnregisterClient(secondAuthID)
+ 		modelRegistrationTaskHook = nil
