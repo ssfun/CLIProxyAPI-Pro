@@ -1,0 +1,38 @@
+diff --git a/sdk/api/handlers/openai/openai_responses_websocket_overload_test.go b/sdk/api/handlers/openai/openai_responses_websocket_overload_test.go
+--- a/sdk/api/handlers/openai/openai_responses_websocket_overload_test.go
++++ b/sdk/api/handlers/openai/openai_responses_websocket_overload_test.go
+@@ -1226,7 +1226,11 @@ func TestResponsesWebsocketPinnedContinuationMidStreamOverloadReplays1012InsteadOfDisconnect502(t *testing.T) {
+ 	base := handlers.NewBaseAPIHandlers(&cfg.SDKConfig, manager)
+ 	h := NewOpenAIResponsesAPIHandler(base)
+ 	router := gin.New()
+-	router.GET("/v1/responses", h.ResponsesWebsocket)
++	handlerDone := make(chan struct{})
++	router.GET("/v1/responses", func(c *gin.Context) {
++		defer close(handlerDone)
++		h.ResponsesWebsocket(c)
++	})
+ 	downstream := httptest.NewServer(router)
+ 	t.Cleanup(downstream.Close)
+ 	wsURL := "ws" + strings.TrimPrefix(downstream.URL, "http") + "/v1/responses"
+@@ -1248,11 +1252,21 @@ func TestResponsesWebsocketPinnedContinuationMidStreamOverloadReplays1012InsteadOfDisconnect502(t *testing.T) {
+ 		}
+ 	}()
+ 
++	// Server.Close does not wait for hijacked WebSockets. Join the handler
++	// and its disconnect subscriber before the next test installs global hooks.
++	t.Cleanup(func() {
++		select {
++		case <-handlerDone:
++		case <-time.After(5 * time.Second):
++			t.Error("timed out waiting for pinned replay handler to exit")
++		}
++	})
++
+ 	var sessionID string
+ 	select {
+ 	case sessionID = <-subscribedCh:
+ 	case <-time.After(5 * time.Second):
+ 		t.Fatal("timed out waiting for upstream disconnect subscription")
+ 	}
+ 
+ 	// Turn 1 completes on auth-8789-pin-a and pins the websocket session.

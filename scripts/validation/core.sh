@@ -262,7 +262,8 @@ apply_validation_fixture_adjustments() {
   local fixture_name
   local fixture_patch
   # Change test setup only, identically for candidate and baseline.
-  for fixture_name in codex_live_media_loopback auth_manager_initialization pluginhost_unused_once targeted_oauth_waiter_cleanup home_codex_terminal_delivery; do
+  for fixture_name in codex_live_media_loopback auth_manager_initialization pluginhost_unused_once targeted_oauth_waiter_cleanup home_codex_terminal_delivery \
+    websocket_replay_cleanup websocket_home_registry_cleanup; do
     # v8.1.19 keeps the active turn alive to deliver terminal errors and tests
     # immediate failures. Keep that upstream timing when its regression is present.
     if [[ "${fixture_name}" == home_codex_terminal_delivery ]] && \
