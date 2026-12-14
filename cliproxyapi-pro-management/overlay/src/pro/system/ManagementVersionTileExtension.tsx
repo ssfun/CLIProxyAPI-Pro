@@ -15,6 +15,19 @@ export function ManagementVersionTileExtension({
   onVersionTap,
 }: ManagementVersionTileExtensionProps) {
   const { t } = useTranslation();
+  return (
+    <div className={`${styles.infoTile} ${styles.tapTile}`} onClick={onVersionTap}>
+      <div className={styles.tileHeader}>
+        <div className={styles.tileLabel}>{t('footer.version')}</div>
+        <ManagementUpdateButton />
+      </div>
+      <div className={styles.tileValue}>{appVersion}</div>
+    </div>
+  );
+}
+
+export function ManagementUpdateButton({ standalone = false }: { standalone?: boolean }) {
+  const { t } = useTranslation();
   const showNotification = useNotificationStore((state) => state.showNotification);
   const [checkingManagementUpdate, setCheckingManagementUpdate] = useState(false);
 
@@ -44,27 +57,23 @@ export function ManagementVersionTileExtension({
     }
   };
 
+  const action = t('system_info.management_check_update_button');
+  const label = standalone ? `${t('splash.subtitle')} · ${action}` : action;
   return (
-    <div className={`${styles.infoTile} ${styles.tapTile}`} onClick={onVersionTap}>
-      <div className={styles.tileHeader}>
-        <div className={styles.tileLabel}>{t('footer.version')}</div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className={styles.tileAction}
-          onClick={(event) => {
-            event.stopPropagation();
-            void handleManagementUpdateCheck();
-          }}
-          loading={checkingManagementUpdate}
-          title={t('system_info.management_check_update_button')}
-          aria-label={t('system_info.management_check_update_button')}
-        >
-          {t('system_info.management_check_update_button')}
-        </Button>
-      </div>
-      <div className={styles.tileValue}>{appVersion}</div>
-    </div>
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className={standalone ? undefined : styles.tileAction}
+      onClick={(event) => {
+        event.stopPropagation();
+        void handleManagementUpdateCheck();
+      }}
+      loading={checkingManagementUpdate}
+      title={label}
+      aria-label={label}
+    >
+      {label}
+    </Button>
   );
 }

@@ -1656,6 +1656,22 @@ def patch_management_models(target: Path) -> None:
 
 def patch_management_update_check(target: Path) -> None:
     page_path = target / 'src/pages/SystemPage.tsx'
+    if '<section className={styles.panorama} data-reveal>' in read(page_path):
+        # Keep the native version button (including its multi-tap action) and API check.
+        insert_once(
+            page_path,
+            "from '@/services/api';\n",
+            "from '@/services/api';\n"
+            "import { ManagementUpdateButton } from '@/pro/system/ManagementVersionTileExtension';\n",
+            "ManagementUpdateButton } from '@/pro/system/ManagementVersionTileExtension'",
+        )
+        replace_once(
+            page_path,
+            "            <strong>{buildTime}</strong>\n          </div>\n        </div>\n      </section>",
+            "            <strong>{buildTime}</strong>\n          </div>\n        </div>\n"
+            "        <ManagementUpdateButton standalone />\n      </section>",
+        )
+        return
     insert_once(
         page_path,
         "from '@/services/api';\n",

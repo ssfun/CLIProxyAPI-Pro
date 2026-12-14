@@ -126,10 +126,10 @@ import sys
 
 path = Path(sys.argv[1])
 source = path.read_text()
-anchor = '\t\ts.mixedCursors[cursorKey] = slot + 1\n\t\treturn picked, providerKey, nil\n'
+anchor = '\t\tv.lastPicked = entry.auth.ID\n'
 if source.count(anchor) != 1:
     raise SystemExit(f'late Core preflight anchor count is {source.count(anchor)}, want 1')
-path.write_text(source.replace(anchor, anchor.replace('return picked', 'return  picked'), 1))
+path.write_text(source.replace(anchor, anchor.replace(' = ', '  = '), 1))
 PY
   local late_preflight_status
   local late_preflight_diff_hash

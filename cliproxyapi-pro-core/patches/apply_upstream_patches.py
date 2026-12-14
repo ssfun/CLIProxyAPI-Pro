@@ -1825,12 +1825,15 @@ replace_once(
 ''',
     'ctx = s.beginAuthModelRegistration(ctx, a.ID)',
 )
-has_google_ultra_config_guard = 'if provider == constant.GoogleUltra && !googleultra.IsConfigured(cfg) {' in read(service_models)
+has_provider_config_guard = any(guard in read(service_models) for guard in (
+    'if provider == constant.GoogleUltra && !googleultra.IsConfigured(cfg) {',
+    'if !sdkAuth.OAuthProviderEnabled(cfg, provider) {',
+))
 replace_all_exact(
     service_models,
     's.unregisterModelsForAuthFenced(a, fence)',
     's.unregisterModelsForCurrentAuth(ctx, a, fence)',
-    6 if has_google_ultra_config_guard else 5,
+    6 if has_provider_config_guard else 5,
 )
 write(
     service_models,
@@ -4941,17 +4944,13 @@ replace_once(
 
 replace_once(
     ROOT / 'internal/pluginhost/auth_provider.go',
-    '''\tif provider != "" {
-\t\tmetadata["type"] = provider
-\t}
-\tattributes := cloneStringMap(data.Attributes)
+    '''\tattributes := cloneStringMap(data.Attributes)
+\tif attributes == nil {
 ''',
-    '''\tif provider != "" {
-\t\tmetadata["type"] = provider
-\t}
-\tdisabled := data.Disabled || pluginAuthDisabledFromMetadata(metadata)
+    '''\tdisabled := data.Disabled || pluginAuthDisabledFromMetadata(metadata)
 \tmetadata["disabled"] = disabled
 \tattributes := cloneStringMap(data.Attributes)
+\tif attributes == nil {
 ''',
 )
 
@@ -5216,38 +5215,38 @@ replace_once(
 \traw, errMarshal := json.Marshal(metadata)
 ''',
 )
-replace_once(
-    auth_files_fields,
-    '''\tif auth.Metadata == nil {
-\t\tauth.Metadata = make(map[string]any)
-\t}
-\tauth.Metadata["disabled"] = disabled
-}
+if 'sdkAuth.ParseCredentialFieldPatch(req)' in read(auth_files_fields):
+    replace_once(
+        auth_files_fields,
+        '\t\tsdkAuth.SetCredentialDisabled(auth, disabled)\n',
+        '\t\tsdkAuth.SetCredentialDisabled(auth, disabled)\n\t\tclearRoutingProtectionOwnership(auth)\n',
+    )
+    # Only an explicit disabled edit supersedes routing protection, even when
+    # the operator sets the same value. Leave field parsing and updates to SDK.
+    replace_once(
+        auth_files_fields,
+        '\t\tpatch.Apply(current)\n',
+        '''\t\tpatch.Apply(current)
+\t\tfor field := range req {
+\t\t\troot, _, _ := strings.Cut(field, ".")
+\t\t\tif coreauth.CanonicalCredentialMetadataKey(strings.TrimSpace(root)) == "disabled" {
+\t\t\t\tclearRoutingProtectionOwnership(current)
+\t\t\t\tbreak
+\t\t\t}
+\t\t}
 ''',
-    '''\tif auth.Metadata == nil {
-\t\tauth.Metadata = make(map[string]any)
-\t}
-\tauth.Metadata["disabled"] = disabled
-\tclearRoutingProtectionOwnership(auth)
-}
-''',
-)
-replace_once(
-    auth_files_fields,
-    '''func syncAuthFileDisabledState(auth *coreauth.Auth) {
-\tif auth == nil {
-\t\treturn
-\t}
-\tdisabled, ok := authFileBoolValue(auth.Metadata["disabled"])
-''',
-    '''func syncAuthFileDisabledState(auth *coreauth.Auth) {
-\tif auth == nil {
-\t\treturn
-\t}
-\tdisabled, ok := authFileBoolValue(auth.Metadata["disabled"])
-\tclearRoutingProtectionOwnership(auth)
-''',
-)
+    )
+else:
+    replace_once(
+        auth_files_fields,
+        '\tauth.Metadata["disabled"] = disabled\n}',
+        '\tauth.Metadata["disabled"] = disabled\n\tclearRoutingProtectionOwnership(auth)\n}',
+    )
+    replace_once(
+        auth_files_fields,
+        '\tdisabled, ok := authFileBoolValue(auth.Metadata["disabled"])\n',
+        '\tdisabled, ok := authFileBoolValue(auth.Metadata["disabled"])\n\tclearRoutingProtectionOwnership(auth)\n',
+    )
 
 replace_once(
     api_tools,
@@ -5266,7 +5265,6 @@ replace_once(
     '''\tif claims := extractCodexIDTokenClaims(auth); claims != nil {
 \t\tentry["id_token"] = claims
 \t}
-\t// Expose priority from Attributes (set by synthesizer from JSON "priority" field).
 ''',
     '''\tif claims := extractCodexIDTokenClaims(auth); claims != nil {
 \t\tentry["id_token"] = claims
@@ -5280,7 +5278,6 @@ replace_once(
 \t\t}
 \t\tentry["quota_identity_fingerprint"] = xaiAccountQuotaIdentityFingerprint(accountFromAuth(auth))
 \t}
-\t// Expose priority from Attributes (set by synthesizer from JSON "priority" field).
 ''',
 )
 insert_before(
@@ -6551,8 +6548,8 @@ replace_once(
 )
 replace_once(
     auth_conductor,
-    '\t\tdevinQuotaRestored := mode == updateModeRefresh && applyDevinQuotaRestoration(auth, existing, now)\n',
-    '\t\tdevinQuotaRestored := (mode == updateModeRefresh || (mode == updateModeInspectionRefresh && inspectionRefreshRestrictionsMatch(base, existing))) && applyDevinQuotaRestoration(auth, existing, now)\n',
+    '\t\tdevinQuotaRestored := mode == updateModeRefresh && ',
+    '\t\tdevinQuotaRestored := (mode == updateModeRefresh || (mode == updateModeInspectionRefresh && inspectionRefreshRestrictionsMatch(base, existing))) && ',
     'devinQuotaRestored := (mode == updateModeRefresh || (mode == updateModeInspectionRefresh',
 )
 replace_once(
@@ -6707,8 +6704,9 @@ replace_once(
 # Keep upstream stale-result bookkeeping intact. The pin is checked while the
 # credential mutation gate and m.mu protect the original identity/restrictions.
 # v8.1.9 excludes alternate/downscoped tokens and terminal OAuth failures from
-# access-token rejection. Preserve that native expression in either layout.
+# access-token rejection. Newer releases delegate the same decision to a helper.
 token_rejection_layouts = (
+    '\trejectsToken := rejectsAccessToken(result)\n',
     '\trejectsToken := !result.Success && (result.Error == nil || result.Error.Code != ErrorCodeForceCooldown) && !shouldSkipCredentialCooldown(result.Error) && (statusCodeFromResult(result.Error) == http.StatusUnauthorized || isUnauthorizedError(result.Error))\n',
     '\trejectsToken := !result.Success && (result.Error == nil || (result.Error.Code != ErrorCodeForceCooldown && result.Error.Code != ErrorCodeAlternateTokenUnauthorized && result.Error.Code != ErrorCodeTerminalUnauthorized && result.Error.Code != antigravityTerminalOAuthGrantCode)) && !shouldSkipCredentialCooldown(result.Error) && (statusCodeFromResult(result.Error) == http.StatusUnauthorized || isUnauthorizedError(result.Error))\n',
 )
@@ -6737,7 +6735,26 @@ replace_once(
     '\t\tauthSnapshot = auth.Clone()\n\t\tmarkPinnedResultCommitted(pinnedCommit, result)\n\t\tif trackCooldownState {\n',
     'markPinnedResultCommitted(pinnedCommit, result)',
 )
-if '\t\twasTerminalUnauthorized := hasUnauthorizedAuthFailure(auth)\n' in read(auth_conductor):
+if 'effect := applyCredentialResult(' in read(auth_conductor):
+    # The shared SDK transition also runs outside Manager. Keep explicit
+    # recovery inside the locked path, after checking the resolved model.
+    result_transition = '\t\teffect := applyCredentialResult(ctx, auth, result, modelKey, now, responseHeaders, policy, rejectsToken, m.currentExecutionSeq)\n'
+    replace_once(
+        auth_conductor,
+        result_transition,
+        '''\t\tif pinnedBinding.present {
+\t\t\tfeedback := result
+\t\t\tfeedback.Model = modelKey
+\t\t\tif policy.FeedbackStale(auth, feedback, nil) {
+\t\t\t\tpinnedCommit = nil
+\t\t\t} else if result.Success {
+\t\t\t\tauth.LastError = nil
+\t\t\t\tclearAuthStateOnSuccess(auth, now)
+\t\t\t}
+\t\t}
+''' + result_transition,
+    )
+elif '\t\twasTerminalUnauthorized := hasUnauthorizedAuthFailure(auth)\n' in read(auth_conductor):
     replace_once(
         auth_conductor,
         '\t\twasTerminalUnauthorized := hasUnauthorizedAuthFailure(auth)\n',
@@ -6961,20 +6978,22 @@ if '\t\tif !accessTokenRejected && auth.HasValidAccessToken(checkNow) {\n\t\t\ts
     )
 # Keep upstream refresh notifications and retry decisions. Resolve the same
 # scheduler view used by RefreshSchedulerEntry while the auth is stable.
-deferred_scheduler_update = 'var schedulerSnapshot *Auth' in read(auth_conductor)
-if deferred_scheduler_update:
-    # v8.1.17 captures the snapshot under m.mu, then publishes it after unlock.
+deferred_scheduler_updates = 0
+if 'var schedulerSnapshot *Auth' in read(auth_conductor):
+    # The SDK refresh decision consolidates three deferred publications into one.
+    deferred_scheduler_updates = 1 if 'decision = ApplyCredentialRefreshFailure(' in read(auth_conductor) else 3
     replace_all_exact(
         auth_conductor,
         'schedulerSnapshot = current.Clone()',
         'schedulerSnapshot = resolveAccountPolicy(current, m.accountPolicyResolver)',
-        3,
+        deferred_scheduler_updates,
     )
+inline_scheduler_updates = 3 if deferred_scheduler_updates else 5
 replace_all_exact(
     auth_conductor,
     'm.scheduler.upsertAuth(current.Clone())',
     'm.scheduler.upsertAuth(resolveAccountPolicy(current, m.accountPolicyResolver))',
-    3 if deferred_scheduler_update else 5,
+    inline_scheduler_updates,
 )
 auth_conductor = ROOT / 'sdk/cliproxy/auth/conductor_selection.go'
 replace_once(
@@ -7012,7 +7031,7 @@ add_go_import(
 )
 add_go_import(
     auth_files_fields_handler,
-    f'\t"{import_path("internal/credentialweight")}"\n',
+    f'\t"{import_path("internal/clienterror")}"\n',
     f'\t"{import_path("internal/embeddedusage")}"\n',
 )
 # Both login save paths have succeeded before legacy credential cleanup begins.
@@ -7150,20 +7169,12 @@ replace_once(
 }''',
     'cursorKey  string',
 )
-# Insert only Pro cursor fields; preserve native weighted-selector ownership.
-replace_once(
-    auth_scheduler,
-    'func newAuthScheduler(selector Selector) *authScheduler {\n',
-    'func newAuthScheduler(selector Selector) *authScheduler {\n\tpersistedCursors := loadRoutingCursorStates()\n',
-    'persistedCursors := loadRoutingCursorStates()',
-)
 replace_once(
     auth_scheduler,
     '\t\tmixedWeightedStates: make(map[string]*smoothWeightedState),\n',
     '\t\tmixedWeightedStates: make(map[string]*smoothWeightedState),\n'
-    '\t\tmixedRestored:       make(map[string]bool),\n'
-    '\t\tpersistedCursors:    persistedCursors,\n',
-    '\t\tpersistedCursors:    persistedCursors,',
+    '\t\tmixedRestored:       make(map[string]bool),\n',
+    'mixedRestored:       make(map[string]bool),',
 )
 auth_scheduler_text = read(auth_scheduler)
 auth_scheduler_legacy_refresh = '''\ts.mixedCursors = make(map[string]int)
@@ -7195,6 +7206,8 @@ replace_once(
 ''',
     'clear(s.mixedRestored)',
 )
+# The scheduler is constructed before SQLite starts. Load once when the first
+# provider is registered, unless an import already supplied the cursor map.
 replace_once(
     auth_scheduler,
     '''\t\tproviderState = &providerScheduler{
@@ -7202,7 +7215,10 @@ replace_once(
 \t\t\tauths:       make(map[string]*scheduledAuthMeta),
 \t\t\tmodelShards: make(map[string]*modelScheduler),
 \t\t}''',
-    '''\t\tproviderState = &providerScheduler{
+    '''\t\tif s.persistedCursors == nil {
+\t\t\ts.persistedCursors = loadRoutingCursorStates()
+\t\t}
+\t\tproviderState = &providerScheduler{
 \t\t\tproviderKey:      providerKey,
 \t\t\tauths:            make(map[string]*scheduledAuthMeta),
 \t\t\tmodelShards:      make(map[string]*modelScheduler),
@@ -7245,35 +7261,32 @@ replace_once(
 )
 replace_once(
     auth_scheduler,
-    '''\t\tv.lastPicked = entry.auth.ID
-\t\treturn entry
-''',
-    '''\t\tv.lastPicked = entry.auth.ID
-\t\tv.persistSelection(entry)
-\t\treturn entry
-''',
+    '\t\tv.lastPicked = entry.auth.ID\n',
+    '\t\tv.lastPicked = entry.auth.ID\n\t\tv.persistSelection(entry)\n',
     'v.persistSelection(entry)',
 )
+if 'index, next := PickProviderSlot(' in auth_scheduler_text:
+    # Upstream owns traversal and computes the next cursor after a successful pick.
+    replace_once(
+        auth_scheduler,
+        '\tindex, next := PickProviderSlot(weights, s.mixedCursors[cursorKey], func(i int) bool {\n',
+        '\tstartSlot, persistedCursorKey := s.restoreMixedCursor(cursorKey, bestPriority, s.mixedCursors[cursorKey], candidateShards, weights)\n'
+        '\tindex, next := PickProviderSlot(weights, startSlot, func(i int) bool {\n',
+        'index, next := PickProviderSlot(weights, startSlot,',
+    )
+    mixed_success = '\t\ts.mixedCursors[cursorKey] = next\n\t\treturn picked, normalized[index], nil\n'
+else:
+    replace_once(
+        auth_scheduler,
+        '\tstartSlot := s.mixedCursors[cursorKey] % totalWeight\n',
+        '\tstartSlot, persistedCursorKey := s.restoreMixedCursor(cursorKey, bestPriority, s.mixedCursors[cursorKey] % totalWeight, candidateShards, weights)\n',
+        'startSlot, persistedCursorKey := s.restoreMixedCursor(',
+    )
+    mixed_success = '\t\ts.mixedCursors[cursorKey] = slot + 1\n\t\treturn picked, providerKey, nil\n'
 replace_once(
     auth_scheduler,
-    '''\tstartSlot := s.mixedCursors[cursorKey] % totalWeight
-''',
-    '''\tstartSlot := s.mixedCursors[cursorKey] % totalWeight
-\tstartSlot, persistedCursorKey := s.restoreMixedCursor(
-\t\tcursorKey, bestPriority, startSlot, candidateShards, weights, segmentStarts,
-\t)
-''',
-    'startSlot, persistedCursorKey := s.restoreMixedCursor(',
-)
-replace_once(
-    auth_scheduler,
-    '''\t\ts.mixedCursors[cursorKey] = slot + 1
-\t\treturn picked, providerKey, nil
-''',
-    '''\t\ts.mixedCursors[cursorKey] = slot + 1
-\t\ts.persistMixedCursor(persistedCursorKey, picked.ID)
-\t\treturn picked, providerKey, nil
-''',
+    mixed_success,
+    mixed_success.replace('\t\treturn picked', '\t\ts.persistMixedCursor(persistedCursorKey, picked.ID)\n\t\treturn picked'),
     's.persistMixedCursor(persistedCursorKey, picked.ID)',
 )
 
@@ -7296,7 +7309,7 @@ direct_scheduler_upserts = {
 }
 expected_direct_scheduler_upserts = {
     'sdk/cliproxy/auth/conductor_selection.go': 3 if native_alias_reconciliation else 1,
-    'sdk/cliproxy/auth/conductor_refresh.go': 6 if deferred_scheduler_update else 5,
+    'sdk/cliproxy/auth/conductor_refresh.go': inline_scheduler_updates + deferred_scheduler_updates,
 }
 if direct_scheduler_upserts != expected_direct_scheduler_upserts:
     raise SystemExit(

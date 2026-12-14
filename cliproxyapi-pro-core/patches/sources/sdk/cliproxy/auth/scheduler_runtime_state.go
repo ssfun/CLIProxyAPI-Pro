@@ -53,7 +53,6 @@ func (s *authScheduler) restoreMixedCursor(
 	startSlot int,
 	candidateShards []*modelScheduler,
 	weights []int,
-	segmentStarts []int,
 ) (int, string) {
 	persistedCursorKey := fmt.Sprintf("mixed|%s|%d", cursorKey, bestPriority)
 	if s == nil || s.mixedRestored[cursorKey] {
@@ -64,13 +63,15 @@ func (s *authScheduler) restoreMixedCursor(
 	if lastAuthID == "" {
 		return startSlot, persistedCursorKey
 	}
-	for providerIndex, shard := range candidateShards {
-		if shard == nil || weights[providerIndex] <= 0 {
-			continue
+	// Only reconstruct the saved provider's starting slot on first use.
+	offset := 0
+	for i, shard := range candidateShards {
+		if shard != nil && weights[i] > 0 {
+			if _, ok := shard.entries[lastAuthID]; ok {
+				return offset, persistedCursorKey
+			}
 		}
-		if _, ok := shard.entries[lastAuthID]; ok {
-			return segmentStarts[providerIndex], persistedCursorKey
-		}
+		offset += weights[i]
 	}
 	return startSlot, persistedCursorKey
 }
