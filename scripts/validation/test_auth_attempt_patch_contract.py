@@ -68,8 +68,13 @@ STREAM_RETRIES = '''\t\t\t\t\tattemptCtx = startAttempt(execCtx)
 '''
 
 
-def stream_upstream(guarded):
+def stream_upstream(guarded, *, timed=False):
     initial = '\t\tattemptCtx := startAttempt(execCtx)\n\t\tstartStream := time.Now()\n'
+    retries = STREAM_RETRIES
+    if timed:
+        initial += '\t\tattemptStart := startStream\n'
+        retries = retries.replace('startRetry := time.Now()\n',
+                                  'startRetry := time.Now()\n\t\t\t\t\tattemptStart = startRetry\n')
     if guarded:
         initial += (
             '\t\tvar streamResult *cliproxyexecutor.StreamResult\n'
@@ -80,7 +85,7 @@ def stream_upstream(guarded):
         )
     else:
         initial += '\t\tstreamResult, errStream := executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)\n'
-    return STREAM_SETUP + initial + '\t\tsyncActiveAuth()\n' + STREAM_RETRIES
+    return STREAM_SETUP + initial + '\t\tsyncActiveAuth()\n' + retries
 
 
 class AuthAttemptPatchContractTest(unittest.TestCase):
@@ -185,17 +190,33 @@ class AuthStreamAttemptPatchContractTest(unittest.TestCase):
         self.assertEqual(self.replay(patched), patched)
 
     def test_guarded_layout_preserves_cancel_refresh_and_retry_contexts(self):
-        source = stream_upstream(guarded=True)
-        patched = self.replay(source)
         conditional_counter = ('\t\t\tif errIntercept == nil {\n'
                                '\t\t\t\tparent = coreusage.NextAttemptContext(parent)\n'
                                '\t\t\t}\n')
-        self.assertEqual(patched.count(conditional_counter), 1)
-        self.assertLess(patched.index(conditional_counter), patched.index('context.WithCancel(parent)'))
-        self.assertLess(patched.index('context.WithCancel(parent)'), patched.index('m.withExecutionAuthRefresh('))
-        self.assertEqual(patched.replace(conditional_counter, ''), source)
-        self.assertEqual(self.queued, ['sdk/cliproxy/auth/conductor_route_attempt_pro_test.go'])
-        self.assertEqual(self.replay(patched), patched)
+        for timed in (False, True):
+            with self.subTest(timed=timed):
+                source = stream_upstream(guarded=True, timed=timed)
+                patched = self.replay(source)
+                self.assertEqual(patched.count(conditional_counter), 1)
+                self.assertLess(patched.index(conditional_counter), patched.index('context.WithCancel(parent)'))
+                self.assertLess(patched.index('context.WithCancel(parent)'), patched.index('m.withExecutionAuthRefresh('))
+                self.assertEqual(patched.replace(conditional_counter, ''), source)
+                self.assertEqual(self.queued, ['sdk/cliproxy/auth/conductor_route_attempt_pro_test.go'])
+                self.assertEqual(self.replay(patched), patched)
+
+    def test_inconsistent_stream_attempt_timing_fails(self):
+        timed = stream_upstream(guarded=True, timed=True)
+        retry = '\t\t\t\t\tattemptStart = startRetry\n'
+        for source in (
+            timed.replace('\t\tattemptStart := startStream\n', ''),
+            timed.replace(retry, '', 1),
+            timed.replace(retry, retry + retry, 1),
+            timed.replace(retry, '\t\t\t\t\tattemptStart = startStream\n'),
+            timed.replace(retry, '', 1) + retry,
+        ):
+            with self.subTest(source=source):
+                with self.assertRaises(SystemExit):
+                    self.replay(source)
 
     def test_unknown_partial_or_extra_stream_attempt_fails(self):
         direct = stream_upstream(guarded=False)

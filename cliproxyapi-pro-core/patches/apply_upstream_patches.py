@@ -3951,12 +3951,26 @@ guarded_stream_attempt = '''\t\tattemptCtx := startAttempt(execCtx)
 \t\tsyncActiveAuth()
 '''
 stream_attempt_source = read(auth_conductor_stream)
+stream_retry_setup = '''\t\t\t\t\tattemptCtx = startAttempt(execCtx)
+\t\t\t\t\tstartRetry := time.Now()
+'''
+# v8.1.28 passes the successful attempt's start time to result accounting.
+# Match the initial timestamp and both retry resets together, leaving them intact.
+if '\t\tattemptStart := startStream\n' in stream_attempt_source:
+    guarded_stream_attempt = guarded_stream_attempt.replace(
+        '\t\tstartStream := time.Now()\n',
+        '\t\tstartStream := time.Now()\n\t\tattemptStart := startStream\n',
+    )
+    stream_retry_setup += '\t\t\t\t\tattemptStart = startRetry\n'
+stream_retry_call = 'executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)\n'
+stream_retries = (
+    stream_retry_setup + '\t\t\t\t\tstreamResult, errStream = ' + stream_retry_call,
+    stream_retry_setup + '\t\t\t\t\tretryStream, retryErr := ' + stream_retry_call,
+)
 if (sum(stream_attempt_source.count(layout) for layout in (direct_stream_attempt, guarded_stream_attempt)) != 1
         or stream_attempt_source.count('startAttempt(') != 3
         or stream_attempt_source.count('executor.ExecuteStream(') != 3
-        or stream_attempt_source.count('\t\t\t\t\tattemptCtx = startAttempt(execCtx)\n') != 2
-        or stream_attempt_source.count('\t\t\t\t\tstreamResult, errStream = executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)\n') != 1
-        or stream_attempt_source.count('\t\t\t\t\tretryStream, retryErr := executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)\n') != 1):
+        or any(stream_attempt_source.count(retry) != 1 for retry in stream_retries)):
     raise SystemExit(f'unsupported stream attempt layout in {auth_conductor_stream}')
 stream_context_creation = '''\t\t\tvar attemptCtx context.Context
 \t\t\tattemptCtx, cancelAttempt = context.WithCancel(parent)
@@ -6798,17 +6812,18 @@ replace_once(
 ''',
     'authStatsObservedAt = now',
 )
+# Queue the snapshot after markResult releases both locks. v8.1.28 also
+# records upstream success here before updating the scheduler.
+result_unlock = '''\t\t\tcooldownStateChanged = !cooldownStateRecordsEqual(cooldownRecordsBefore, cooldownRecordsAfter)
+\t\t}
+\t}
+\tm.mu.Unlock()
+\treleaseMutation()
+'''
 replace_once(
     auth_conductor,
-    '''\tm.mu.Unlock()
-\treleaseMutation()
-\tif m.scheduler != nil && authSnapshot != nil {
-''',
-    '''\tm.mu.Unlock()
-\treleaseMutation()
-\tqueueAuthRuntimeStats(authSnapshot, authStatsObservedAt)
-\tif m.scheduler != nil && authSnapshot != nil {
-''',
+    result_unlock,
+    result_unlock + '\tqueueAuthRuntimeStats(authSnapshot, authStatsObservedAt)\n',
     'queueAuthRuntimeStats(authSnapshot, authStatsObservedAt)',
 )
 # Preserve upstream's credential-wide refresh after an unauthorized response.
