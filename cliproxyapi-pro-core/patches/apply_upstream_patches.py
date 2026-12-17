@@ -1450,6 +1450,37 @@ replace_once(
     'type QuotaFetchRequest struct {\n',
     'type QuotaFetchRequest struct {\n\tPlugin Metadata `json:"plugin,omitempty"`\n\tAuthProvider string `json:"auth_provider,omitempty"`\n\tPrevious *QuotaSnapshot `json:"previous,omitempty"`\n',
 )
+# Keep the generated v2 field inventory in sync with Pro's quota response
+# extensions. Core v8.1.31 retained the generated switch while adding the
+# upstream quota fields, so the parity tests otherwise omit the Pro fields.
+plugin_wire_v2 = ROOT / 'internal/pluginhost/wire_v2_gen.go'
+replace_once(
+    plugin_wire_v2,
+    '''\tcase *rpcQuotaFetchRequest:
+\t\tvisit("auth_index", &x.AuthIndex)
+''',
+    '''\tcase *rpcQuotaFetchRequest:
+\t\tvisit("plugin", &x.Plugin)
+\t\tvisit("auth_provider", &x.AuthProvider)
+\t\tvisit("previous", &x.Previous)
+\t\tvisit("auth_index", &x.AuthIndex)
+''',
+    'visit("plugin", &x.Plugin)',
+)
+replace_once(
+    plugin_wire_v2,
+    '''\tcase *pluginapi.QuotaFetchResponse:
+\t\tvisit("subscription", &x.Subscription)
+''',
+    '''\tcase *pluginapi.QuotaFetchResponse:
+\t\tvisit("snapshot", &x.Snapshot)
+\t\tvisit("plan_unavailable", &x.PlanUnavailable)
+\t\tvisit("plan_error", &x.PlanError)
+\t\tvisit("auth_update", &x.AuthUpdate)
+\t\tvisit("subscription", &x.Subscription)
+''',
+    'visit("snapshot", &x.Snapshot)',
+)
 replace_once(
     pluginapi_types,
     'type QuotaFetchResponse struct {\n',
@@ -3976,6 +4007,11 @@ stream_context_creation = '''\t\t\tvar attemptCtx context.Context
 \t\t\tattemptCtx, cancelAttempt = context.WithCancel(parent)
 \t\t\tattemptCtx = m.withExecutionAuthRefresh(attemptCtx, executionAuthRefreshOptions{
 '''
+stream_context_creation_with_attempt_marker = '''\t\t\tvar attemptCtx context.Context
+\t\t\tattemptCtx, cancelAttempt = context.WithCancel(parent)
+\t\t\tattemptCtx = pluginwire.WithAttempt(attemptCtx)
+\t\t\tattemptCtx = m.withExecutionAuthRefresh(attemptCtx, executionAuthRefreshOptions{
+'''
 if guarded_stream_attempt in stream_attempt_source:
     tracked_stream_context = stream_context_creation.replace(
         '\t\t\tattemptCtx, cancelAttempt =',
@@ -3989,7 +4025,32 @@ else:
     tracked_stream_context = stream_context_creation.replace(
         'context.WithCancel(parent)', 'context.WithCancel(coreusage.NextAttemptContext(parent))',
     )
-replace_all_exact(auth_conductor_stream, stream_context_creation, tracked_stream_context, expected_count=1)
+tracked_stream_context_with_attempt_marker = stream_context_creation_with_attempt_marker.replace(
+    'context.WithCancel(parent)', 'context.WithCancel(coreusage.NextAttemptContext(parent))',
+)
+# Core v8.1.31 may already attach an attempt index to the execution context
+# before entering the stream bridge. Preserve it to avoid counting the first
+# real invocation as retry 1.
+tracked_stream_context_with_attempt_marker = tracked_stream_context_with_attempt_marker.replace(
+    'attemptCtx, cancelAttempt = context.WithCancel(coreusage.NextAttemptContext(parent))',
+    'if errIntercept == nil {\n'
+    '\t\t\t\tif _, ok := coreusage.AttemptIndexFromContext(parent); !ok {\n'
+    '\t\t\t\t\tparent = coreusage.NextAttemptContext(parent)\n'
+    '\t\t\t\t}\n'
+    '\t\t\t}\n'
+    '\t\t\tattemptCtx, cancelAttempt = context.WithCancel(parent)',
+)
+if stream_context_creation in stream_attempt_source:
+    replace_all_exact(auth_conductor_stream, stream_context_creation, tracked_stream_context, expected_count=1)
+elif stream_context_creation_with_attempt_marker in stream_attempt_source:
+    replace_all_exact(
+        auth_conductor_stream,
+        stream_context_creation_with_attempt_marker,
+        tracked_stream_context_with_attempt_marker,
+        expected_count=1,
+    )
+else:
+    raise SystemExit(f'unsupported stream context layout in {auth_conductor_stream}')
 
 # v8.1.9 carries request-route errors through result accounting without calling
 # the executor. Count only a real invocation, preserving its guard and the
@@ -4920,15 +4981,14 @@ replace_once(
 # Upstream v8.0.52 owns model-stream startup cancellation and plugin-instance
 # fencing through begin/abort/complete. Preserve that lifecycle and only close
 # the registered stream if serializing its RPC response fails.
-replace_once(
-    ROOT / 'internal/pluginhost/host_model_stream_callbacks.go',
-    '''\treturn marshalRPCResult(pluginapi.HostModelStreamResponse{
+host_stream_callbacks = ROOT / 'internal/pluginhost/host_model_stream_callbacks.go'
+host_stream_old_response = '''\treturn marshalRPCResult(pluginapi.HostModelStreamResponse{
 \t\tStatusCode: stream.StatusCode,
 \t\tHeaders:    cloneHeader(stream.Headers),
 \t\tStreamID:   streamID,
 \t})
-''',
-    '''\trawResponse, errMarshal := marshalRPCResult(pluginapi.HostModelStreamResponse{
+'''
+host_stream_new_response = '''\trawResponse, errMarshal := marshalRPCResult(pluginapi.HostModelStreamResponse{
 \t\tStatusCode: stream.StatusCode,
 \t\tHeaders:    cloneHeader(stream.Headers),
 \t\tStreamID:   streamID,
@@ -4938,23 +4998,48 @@ replace_once(
 \t\treturn nil, errMarshal
 \t}
 \treturn rawResponse, nil
-''',
-    'rawResponse, errMarshal := marshalRPCResult(pluginapi.HostModelStreamResponse{',
-)
+'''
+if host_stream_old_response in read(host_stream_callbacks):
+    replace_once(host_stream_callbacks, host_stream_old_response, host_stream_new_response, 'rawResponse, errMarshal := marshalRPCResult(pluginapi.HostModelStreamResponse{')
+elif host_stream_new_response not in read(host_stream_callbacks):
+    host_stream_native_response = '''\treturn pluginapi.HostModelStreamResponse{
+\t\tStatusCode: stream.StatusCode,
+\t\tHeaders:    cloneHeader(stream.Headers),
+\t\tStreamID:   streamID,
+\t}, nil
+'''
+    host_stream_native_replacement = '''\tout := pluginapi.HostModelStreamResponse{
+\t\tStatusCode: stream.StatusCode,
+\t\tHeaders:    cloneHeader(stream.Headers),
+\t\tStreamID:   streamID,
+\t}
+\treturn out, nil
+'''
+    if host_stream_native_response in read(host_stream_callbacks):
+        replace_once(host_stream_callbacks, host_stream_native_response, host_stream_native_replacement, 'out := pluginapi.HostModelStreamResponse{')
+    else:
+        raise SystemExit(f'unsupported host model stream response layout in {host_stream_callbacks}')
 
 queue_go_source('internal/pluginstore/autoinstall.go')
 
 queue_go_source('internal/pluginstore/autoinstall_test.go')
 
-replace_once(
-    ROOT / 'internal/pluginhost/auth_provider.go',
-    '''\treq.RawJSON = bytes.Clone(req.RawJSON)
+auth_provider_source = ROOT / 'internal/pluginhost/auth_provider.go'
+auth_provider_old_parse = '''\treq.RawJSON = bytes.Clone(req.RawJSON)
 \tresp, errParse := provider.ParseAuth(ctx, req)
-''',
-    '''\treq.RawJSON = normalizePluginStorageJSON(req.Provider, bytes.Clone(req.RawJSON))
+'''
+auth_provider_new_parse = '''\treq.RawJSON = normalizePluginStorageJSON(req.Provider, bytes.Clone(req.RawJSON))
 \tresp, errParse := provider.ParseAuth(ctx, req)
-''',
-)
+'''
+auth_provider_adapted_parse = '''\treq.RawJSON = normalizePluginStorageJSON(req.Provider, req.RawJSON)
+\tresp, errParse := provider.ParseAuth(ctx, req)
+'''
+if auth_provider_old_parse in read(auth_provider_source):
+    replace_once(auth_provider_source, auth_provider_old_parse, auth_provider_new_parse, 'normalizePluginStorageJSON(req.Provider, bytes.Clone(req.RawJSON))')
+elif '\tresp, errParse := provider.ParseAuth(ctx, req)\n' in read(auth_provider_source):
+    replace_once(auth_provider_source, '\tresp, errParse := provider.ParseAuth(ctx, req)\n', auth_provider_adapted_parse, 'normalizePluginStorageJSON(req.Provider, req.RawJSON)')
+elif auth_provider_new_parse not in read(auth_provider_source) and auth_provider_adapted_parse not in read(auth_provider_source):
+    raise SystemExit(f'unsupported auth provider parse layout in {auth_provider_source}')
 
 replace_once(
     ROOT / 'internal/pluginhost/auth_provider.go',

@@ -31,6 +31,7 @@ internal/pluginhost/auth_provider.go
 internal/pluginhost/host_model_stream_callbacks.go
 internal/pluginhost/http_bridge.go
 internal/pluginhost/snapshot.go
+internal/pluginhost/wire_v2_gen.go
 internal/pluginstore/auth.go
 internal/redisqueue/plugin.go
 internal/redisqueue/queue.go
