@@ -31,6 +31,7 @@ internal/pluginhost/auth_provider.go	generic-host-hook	plugin-auth	upstream-disa
 internal/pluginhost/host_model_stream_callbacks.go	upstream-generic-fix	plugin-stream-lifecycle	upstream-stream-close-after-rpc-response
 internal/pluginhost/http_bridge.go	must-remain-host-patch	final-outbound-transport	retain-effective-proxy-resolution-for-plugin-wire-profiles
 internal/pluginhost/snapshot.go	generic-host-hook	plugin-quota	upstream-quota-capability-snapshot
+internal/pluginhost/wire_v2_gen.go	upstream-generic-fix	plugin-quota	upstream-generated-v2-quota-field-parity
 internal/pluginstore/auth.go	upstream-generic-fix	plugin-store-auth	upstream-private-github-release-auth
 internal/redisqueue/plugin.go	must-remain-host-patch	observability	retain-usage-enrichment-and-monitoring-controls
 internal/redisqueue/queue.go	must-remain-host-patch	observability	independent-bounded-persistence-sink-and-drop-metrics

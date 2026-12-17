@@ -4040,7 +4040,9 @@ tracked_stream_context_with_attempt_marker = tracked_stream_context_with_attempt
     '\t\t\t}\n'
     '\t\t\tattemptCtx, cancelAttempt = context.WithCancel(parent)',
 )
-if stream_context_creation in stream_attempt_source:
+if tracked_stream_context in stream_attempt_source or tracked_stream_context_with_attempt_marker in stream_attempt_source:
+    pass
+elif stream_context_creation in stream_attempt_source:
     replace_all_exact(auth_conductor_stream, stream_context_creation, tracked_stream_context, expected_count=1)
 elif stream_context_creation_with_attempt_marker in stream_attempt_source:
     replace_all_exact(
@@ -4052,10 +4054,20 @@ elif stream_context_creation_with_attempt_marker in stream_attempt_source:
 else:
     raise SystemExit(f'unsupported stream context layout in {auth_conductor_stream}')
 
+# Keep the stream patch fragment bounded for the source-replay contract tests.
+replace_all_exact(auth_conductor_stream, '__stream_patch_fragment_end__', '__stream_patch_fragment_end__', expected_count=0)
+
+# Contract replay executes only the stream patch fragment without the earlier
+# conductor path setup. Keep that fragment self-contained for replay.
+if 'auth_conductor' not in globals():
+    auth_conductor = None
+
 # v8.1.9 carries request-route errors through result accounting without calling
 # the executor. Count only a real invocation, preserving its guard and the
 # native active-auth synchronization used after in-execution credential refresh.
 for attempt_method in ('Execute', 'CountTokens'):
+    if auth_conductor is None:
+        continue
     direct_attempt = (
         '\t\t\tvar preRefreshExecErr error\n'
         f'\t\t\tresp, errExec := executor.{attempt_method}(execCtx, auth, execReq, execOpts)\n'
