@@ -1465,7 +1465,7 @@ replace_once(
 \t\tvisit("previous", &x.Previous)
 \t\tvisit("auth_index", &x.AuthIndex)
 ''',
-    'visit("plugin", &x.Plugin)',
+    '''\tcase *rpcQuotaFetchRequest:\n\t\tvisit("plugin", &x.Plugin)\n''',
 )
 replace_once(
     plugin_wire_v2,
@@ -1479,7 +1479,7 @@ replace_once(
 \t\tvisit("auth_update", &x.AuthUpdate)
 \t\tvisit("subscription", &x.Subscription)
 ''',
-    'visit("snapshot", &x.Snapshot)',
+    '''\tcase *pluginapi.QuotaFetchResponse:\n\t\tvisit("snapshot", &x.Snapshot)\n''',
 )
 replace_once(
     pluginapi_types,
