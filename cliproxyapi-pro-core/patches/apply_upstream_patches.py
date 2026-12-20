@@ -3303,22 +3303,25 @@ replace_once(
 ''',
     'h.validateAPIKeyPluginExecutor(ctx, routeDecision.ExecutorPluginID); errMsg != nil',
 )
-replace_once(
-    handlers_stream_source,
-    '''\tproviders = adjustExecutionProvidersForEntryProtocol(entryProtocol, providers)
-\treqMeta := requestExecutionMetadata(ctx)
-''',
-    '''\tproviders = adjustExecutionProvidersForEntryProtocol(entryProtocol, providers)
-\tproviders, errMsg = applyAPIKeyProviderPolicy(ctx, providers)
-\tif errMsg != nil {
+# Apply the key policy to the final provider list, after any upstream image filter.
+stream_provider_setup = '\tproviders = adjustExecutionProvidersForEntryProtocol(entryProtocol, providers)\n'
+stream_provider_error = '''\tif errMsg != nil {
 \t\terrChan := make(chan *interfaces.ErrorMessage, 1)
 \t\terrChan <- errMsg
 \t\tclose(errChan)
 \t\treturn nil, nil, errChan
 \t}
-\treqMeta := requestExecutionMetadata(ctx)
-''',
-    'adjustExecutionProvidersForEntryProtocol(entryProtocol, providers)\n\tproviders, errMsg = applyAPIKeyProviderPolicy',
+'''
+if 'filterExecutionProvidersForOpenAIImage(' in read(handlers_stream_source):
+    stream_provider_setup += '''\texplicitProvider := strings.TrimSpace(execOptions.ForcedProvider) != "" || strings.TrimSpace(routeDecision.Provider) != ""
+\tproviders, errMsg = filterExecutionProvidersForOpenAIImage(entryProtocol, normalizedModel, originalRequestedModel, providers, explicitProvider)
+''' + stream_provider_error
+stream_metadata = '\treqMeta := requestExecutionMetadata(ctx)\n'
+replace_once(
+    handlers_stream_source,
+    stream_provider_setup + stream_metadata,
+    stream_provider_setup + '\tproviders, errMsg = applyAPIKeyProviderPolicy(ctx, providers)\n'
+    + stream_provider_error + stream_metadata,
 )
 replace_once(
     handlers_stream_source,
