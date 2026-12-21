@@ -4420,30 +4420,33 @@ elif openai_compat_text.count('\t// Ensure we at least record the request even i
     raise SystemExit('expected native OpenAI compatibility response handling in openai_compat_executor.go')
 replace_once(
     openai_compat_execute,
-    '''\tvar param any
-\tout := sdktranslator.TranslateNonStream(ctx, to, responseFormat, req.Model, helps.ApplyPatchOriginalRequest(req, opts), translated, body, &param)
+    '''\tout := sdktranslator.TranslateNonStream(ctx, to, responseFormat, req.Model, helps.ApplyPatchOriginalRequest(req, opts), translated, body, &param)
 ''',
-    '''\tvar param any
-\tout, errTranslate := translateNonStreamResponse(ctx, to, responseFormat, req.Model, helps.ApplyPatchOriginalRequest(req, opts), translated, body, &param)
+    '''\tout, errTranslate := translateNonStreamResponse(ctx, to, responseFormat, req.Model, helps.ApplyPatchOriginalRequest(req, opts), translated, body, &param)
 ''',
     'out, errTranslate := translateNonStreamResponse(ctx, to, responseFormat',
 )
 
+# Preserve the upstream diagnostic when the translator supplies patch state.
+patch_error = 'statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage'
+if 'diagnostic: patch.Diagnostic' in openai_compat_text:
+    patch_error += ', diagnostic: patch.Diagnostic'
+patch_error += '}'
 replace_once(
     openai_compat_execute,
     '''\tif helps.ApplyPatchTranslationError(param) != nil || len(out) == 0 {
-\t\treturn cliproxyexecutor.Response{}, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage}
+\t\treturn cliproxyexecutor.Response{}, %s
 \t}
-''',
+''' % patch_error,
     '''\tif errTranslate == nil && (helps.ApplyPatchTranslationError(param) != nil || len(out) == 0) {
-\t\terrTranslate = statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage}
+\t\terrTranslate = %s
 \t}
 \tif errTranslate != nil {
 \t\terr = errTranslate
 \t\treporter.PublishFailureWithDetail(ctx, helps.ParseOpenAIUsage(body), err)
 \t\treturn resp, err
 \t}
-''',
+''' % patch_error,
     'errTranslate == nil && (helps.ApplyPatchTranslationError(param)',
 )
 insert_before(
@@ -4471,20 +4474,30 @@ replace_once(
 ''',
     'publishStreamFailure := func(errStream error)',
 )
+# Newer Core delivers EOF through the same callback as translated frames.
+shared_delivery = 'deliverTranslated(helps.FinalizeApplyPatchStream(param))' in openai_compat_text
+record_failure = 'helps.RecordApplyPatchStreamFailure(ctx, param, reporter, '
+record_with_usage = 'helps.RecordApplyPatchStreamFailureWithUsage(ctx, param, reporter, &streamUsage, '
+gateway_error = 'statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage}'
 replace_all_exact(
     openai_compat_execute,
-    '\t\t\thelps.RecordApplyPatchStreamFailure(ctx, param, reporter, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})\n',
-    '''\t\t\tpublishApplyPatchStreamFailureWithUsage(ctx, param, reporter, &streamUsage, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
-\t\t\thelps.RecordApplyPatchStreamFailure(ctx, param, reporter, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
-''',
-    2,
+    record_failure + gateway_error + ')',
+    record_with_usage + gateway_error + ')',
+    1 if shared_delivery else 2,
 )
-replace_once(
-    openai_compat_execute,
-    'helps.EndApplyPatchStream(ctx, param, reporter, out, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})',
-    'endApplyPatchStreamWithUsage(ctx, param, reporter, out, &streamUsage, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})',
-    'endApplyPatchStreamWithUsage(ctx, param, reporter, out, &streamUsage',
-)
+if shared_delivery:
+    replace_once(
+        openai_compat_execute,
+        'failed := ' + record_failure + 'patchErr)',
+        'failed := ' + record_with_usage + 'patchErr)',
+    )
+else:
+    replace_once(
+        openai_compat_execute,
+        'helps.EndApplyPatchStream(ctx, param, reporter, out, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})',
+        'endApplyPatchStreamWithUsage(ctx, param, reporter, out, &streamUsage, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})',
+        'endApplyPatchStreamWithUsage(ctx, param, reporter, out, &streamUsage',
+    )
 openai_stream_text = read(openai_compat_execute)
 deferred_stream_publish = '''\t\tdefer streamUsage.Publish(ctx, reporter)
 '''
