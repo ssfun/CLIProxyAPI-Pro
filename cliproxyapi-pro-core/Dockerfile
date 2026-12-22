@@ -22,6 +22,8 @@ RUN set -eux; \
     if [ -n "$auth_header" ]; then \
       management_asset_api="$(curl -fsSL -H "$auth_header" "https://api.github.com/repos/${PRO_MANAGEMENT_REPO}/releases/${management_release_endpoint}" | jq -er '[.assets[] | select(.name == "management.html") | .url][0]')"; \
       curl -fsSL -H "$auth_header" -H "Accept: application/octet-stream" "$management_asset_api" -o /tmp/pro-management.html; \
+    elif [ -n "$PRO_MANAGEMENT_VERSION" ]; then \
+      curl -fsSL --retry 3 "https://github.com/${PRO_MANAGEMENT_REPO}/releases/download/${PRO_MANAGEMENT_VERSION}/management.html" -o /tmp/pro-management.html; \
     else \
       management_asset_api="$(curl -fsSL "https://api.github.com/repos/${PRO_MANAGEMENT_REPO}/releases/${management_release_endpoint}" | jq -er '[.assets[] | select(.name == "management.html") | .url][0]')"; \
       curl -fsSL -H "Accept: application/octet-stream" "$management_asset_api" -o /tmp/pro-management.html; \
