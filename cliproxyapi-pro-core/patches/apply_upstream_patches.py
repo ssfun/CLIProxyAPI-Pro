@@ -3741,10 +3741,13 @@ replace_once(
 )
 
 service_lifecycle_source = ROOT / 'sdk/cliproxy/service_lifecycle.go'
+# Keep Pro cleanup inside shutdownOnce, after publisher retirement on both
+# sides of the upstream migration from StopDefault to stopAndDrainUsage.
+publisher_retirement = '\t\thelps.RetireProxyPoolPublisher(s.proxyPoolPublisher)\n'
 replace_once(
     service_lifecycle_source,
-    '\t\tusage.StopDefault()\n',
-    '\t\tif s.proApp != nil {\n\t\t\ts.proApp.Close()\n\t\t}\n\t\tusage.StopDefault()\n',
+    publisher_retirement,
+    publisher_retirement + '\t\tif s.proApp != nil {\n\t\t\ts.proApp.Close()\n\t\t}\n',
     's.proApp.Close()',
 )
 
@@ -6048,7 +6051,11 @@ for relative_path, expected_count, response_ready in (
     ('internal/runtime/executor/codex_executor_stream.go', 1, 'responseReady'),
 ):
     target = ROOT / relative_path
-    request_call = f'\thttpResp, err := doCodexRequest(httpClient, httpReq, upstreamBody, prepareHeaders, {response_ready})'
+    client = 'httpClient'
+    stream_client = 'helps.StreamRequestClient{Client: httpClient}'
+    if response_ready == 'responseReady' and f'doCodexRequest({stream_client},' in read(target):
+        client = stream_client
+    request_call = f'\thttpResp, err := doCodexRequest({client}, httpReq, upstreamBody, prepareHeaders, {response_ready})'
     if 'reporter.ObserveUpstreamRequestModel(upstreamBody)' not in read(target):
         replace_all_exact(
             target,
@@ -6813,12 +6820,15 @@ elif (auth_conductor_text.count(legacy_mark_result_layout) == 1
     mark_result_reject = 'return'
 else:
     raise SystemExit(f'unsupported MarkResult layout in {auth_conductor}')
+# Capture the pin before either snapshot replay or normal policy dispatch.
+result_policy_anchor = '\tif m != nil {\n\t\tif policy := m.ResultPolicy(); policy != nil {\n'
+if 'streamResultSnapshotKey{}' in auth_conductor_text:
+    result_policy_anchor = '\tsnapshot, _ := ctx.Value(streamResultSnapshotKey{}).(*streamResultSnapshot)\n'
 replace_once(
     auth_conductor,
-    '\tif m != nil {\n\t\tif policy := m.ResultPolicy(); policy != nil {\n',
+    result_policy_anchor,
     '\tpinnedBinding := capturePinnedResultBinding(result)\n'
-    '\tpinnedCommit, ctx := takePinnedResultCommit(ctx)\n'
-    '\tif m != nil {\n\t\tif policy := m.ResultPolicy(); policy != nil {\n',
+    '\tpinnedCommit, ctx := takePinnedResultCommit(ctx)\n' + result_policy_anchor,
     'pinnedBinding := capturePinnedResultBinding(result)',
 )
 replace_once(
