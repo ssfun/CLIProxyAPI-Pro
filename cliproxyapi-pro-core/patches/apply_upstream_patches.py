@@ -4,6 +4,7 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+from textwrap import indent
 from antigravity_credits_contract import require_native_credits_recovery
 
 ROOT = Path(os.environ.get('SRC_ROOT', '/src/CLIProxyAPI'))
@@ -5474,15 +5475,21 @@ func TestRequestScopedExecutorAuthKeepsCredentialWhenRequestProxyIsEmpty(t *test
 }}
 ''',
 )
+# Keep upstream client setup, including v8.1.36's account-track redirect policy.
+api_client_start = '\thttpClient := &http.Client{\n\t\tTimeout: defaultAPICallTimeout,\n\t}\n'
+api_client_end = '\thttpClient.Transport = h.apiCallTransport(__API_CALL_TRANSPORT_ARGS__)\n'.replace(
+    '__API_CALL_TRANSPORT_ARGS__', api_call_transport_args,
+)
+api_client_blocks = re.findall(
+    re.escape(api_client_start) + r'(?:\tif autoInjectedAccountTrack \{\n(?:\t\t[^\n]*\n)+\t\}\n)?' + re.escape(api_client_end),
+    read(api_tools),
+)
+if len(api_client_blocks) != 1:
+    raise SystemExit(f'expected one API call client setup in {api_tools}, found {len(api_client_blocks)}')
+api_client_block = api_client_blocks[0]
 replace_once(
     api_tools,
-    '''\thttpClient := &http.Client{
-\t\tTimeout: defaultAPICallTimeout,
-\t}
-\thttpClient.Transport = h.apiCallTransport(__API_CALL_TRANSPORT_ARGS__)
-
-\tresp, errDo := httpClient.Do(req)
-'''.replace('__API_CALL_TRANSPORT_ARGS__', api_call_transport_args),
+    api_client_block + '\n\tresp, errDo := httpClient.Do(req)\n',
     '''\tuseExecutor := firstNonNilBool(body.UseExecutorSnake, body.UseExecutorCamel, body.UseExecutorPascal)
 \tvar resp *http.Response
 \tvar errDo error
@@ -5497,13 +5504,10 @@ replace_once(
 \t\t}
 \t\tresp, errDo = h.authManager.HttpRequest(c.Request.Context(), __EXECUTOR_AUTH_ARGS__, req)
 \t} else {
-\t\thttpClient := &http.Client{
-\t\t\tTimeout: defaultAPICallTimeout,
-\t\t}
-\t\thttpClient.Transport = h.apiCallTransport(__API_CALL_TRANSPORT_ARGS__)
+__API_CLIENT_BLOCK__
 \t\tresp, errDo = httpClient.Do(req)
 \t}
-'''.replace('__API_CALL_TRANSPORT_ARGS__', api_call_transport_args).replace('__EXECUTOR_AUTH_ARGS__', executor_auth_args),
+'''.replace('__API_CLIENT_BLOCK__\n', indent(api_client_block, '\t')).replace('__EXECUTOR_AUTH_ARGS__', executor_auth_args),
 )
 replace_once(
     api_tools,
@@ -6053,16 +6057,14 @@ for relative_path, expected_count, response_ready in (
     target = ROOT / relative_path
     client = 'httpClient'
     stream_client = 'helps.StreamRequestClient{Client: httpClient}'
-    if response_ready == 'responseReady' and f'doCodexRequest({stream_client},' in read(target):
+    uses_doc = 'doCodexRequestWithDoc(' in read(target)
+    request_fn = 'doCodexRequestWithDoc' if uses_doc else 'doCodexRequest'
+    body = 'doc' if uses_doc else 'upstreamBody'
+    observe = 'reporter.ObserveUpstreamRequestModelDoc(doc)' if uses_doc else 'reporter.ObserveUpstreamRequestModel(upstreamBody)'
+    if response_ready == 'responseReady' and f'{request_fn}({stream_client},' in read(target):
         client = stream_client
-    request_call = f'\thttpResp, err := doCodexRequest({client}, httpReq, upstreamBody, prepareHeaders, {response_ready})'
-    if 'reporter.ObserveUpstreamRequestModel(upstreamBody)' not in read(target):
-        replace_all_exact(
-            target,
-            request_call,
-            '\treporter.ObserveUpstreamRequestModel(upstreamBody)\n' + request_call,
-            expected_count,
-        )
+    request_call = f'\thttpResp, err := {request_fn}({client}, httpReq, {body}, prepareHeaders, {response_ready})'
+    replace_all_exact(target, request_call, f'\t{observe}\n' + request_call, expected_count)
 # Compact returns a JSON response object rather than Codex SSE events.
 codex_execute = ROOT / 'internal/runtime/executor/codex_executor_execute.go'
 replace_once(

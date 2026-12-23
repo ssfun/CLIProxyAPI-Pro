@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	internallogging "github.com/router-for-me/CLIProxyAPI/v7/internal/logging"
 	apikeypolicy "github.com/router-for-me/CLIProxyAPI/v7/internal/pro/apikeypolicy"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
@@ -59,6 +60,23 @@ func (r *UsageReporter) ObserveUpstreamRequestModel(payload []byte) {
 			model := strings.TrimSpace(value.String())
 			if model != "" && len(model) <= maxResponseModelLength {
 				r.SetUpstreamModel(model)
+				return
+			}
+		}
+	}
+}
+
+// ObserveUpstreamRequestModelDoc reads the final Codex model without serializing the entire request.
+func (r *UsageReporter) ObserveUpstreamRequestModelDoc(doc *ojson.Doc) {
+	if r == nil || doc == nil {
+		return
+	}
+	for _, path := range []string{"model", "request.model"} {
+		value := doc.Get(path)
+		if value.Type == ojson.String {
+			model := strings.TrimSpace(value.String())
+			if model != "" && len(model) <= maxResponseModelLength {
+				r.SetUpstreamModel(strings.Clone(model))
 				return
 			}
 		}
