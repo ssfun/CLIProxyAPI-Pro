@@ -6022,8 +6022,8 @@ write(redisqueue_plugin, redisqueue_text)
 # Observe the model only at the final transport/protocol boundary.
 replace_once(
     usage_helpers,
-    '\tcliproxyexecutor.MarkUpstreamAttempt(req.Context())\n\tt.reporter.StartResponseTTFT()',
-    '\tcliproxyexecutor.MarkUpstreamAttempt(req.Context())\n\tt.reporter.ObserveUpstreamHTTPRequest(req)\n\tt.reporter.StartResponseTTFT()',
+    '\tt.reporter.StartResponseTTFT()\n\tresp, errRoundTrip := t.base.RoundTrip(req)',
+    '\tt.reporter.ObserveUpstreamHTTPRequest(req)\n\tt.reporter.StartResponseTTFT()\n\tresp, errRoundTrip := t.base.RoundTrip(req)',
     't.reporter.ObserveUpstreamHTTPRequest(req)',
 )
 replace_once(
