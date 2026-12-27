@@ -1,0 +1,15 @@
+diff --git a/internal/runtime/executor/antigravity_executor_credits_test.go b/internal/runtime/executor/antigravity_executor_credits_test.go
+--- a/internal/runtime/executor/antigravity_executor_credits_test.go
++++ b/internal/runtime/executor/antigravity_executor_credits_test.go
+@@ -454,6 +454,11 @@ func TestAntigravityExecute_NoCreditsWithoutConductorFlag(t *testing.T) {
+ 	}, cliproxyexecutor.Options{
+ 		SourceFormat: sdktranslator.FormatAntigravity,
+ 	})
++	// Execute can return 429 before the warm-token balance refresh has finished.
++	// Join it before server teardown and the next test's KV client replacement.
++	if value, ok := antigravityCreditsHintRefreshByID.Load(antigravityCreditsRefreshKey(auth)); ok {
++		waitForAntigravityCreditsRefresh(t, value.(*antigravityCreditsHintRefreshState))
++	}
+ 	if err == nil {
+ 		t.Fatal("Execute() error = nil, want 429")
+ 	}

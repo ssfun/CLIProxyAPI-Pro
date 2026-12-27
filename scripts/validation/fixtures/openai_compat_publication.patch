@@ -1,0 +1,43 @@
+diff --git a/sdk/cliproxy/service_openai_compat_race_test.go b/sdk/cliproxy/service_openai_compat_race_test.go
+--- a/sdk/cliproxy/service_openai_compat_race_test.go
++++ b/sdk/cliproxy/service_openai_compat_race_test.go
+@@ -11,4 +11,5 @@ import (
+ 	"sync"
+ 	"testing"
++	"time"
+
+ 	"golang.org/x/crypto/bcrypt"
+@@ -178,19 +179,21 @@ func TestPutOpenAICompatConcurrentWithAuthFieldsPatch_Issue6559(t *testing.T) {
+ 	service.registerConfigAPIKeyAuths(ctx, service.currentConfig())
+
++	// The watcher publishes through the auth update queue. A newer queued
++	// registration can supersede the synchronous one before its models commit.
+ 	finalPrefixModel := fmt.Sprintf("pfx-%d/gpt-6-astra", iterations-1)
+-	if !reg.ClientSupportsModel(authID, finalPrefixModel) {
+-		t.Fatalf("expected auth %s to support final prefixed model %q", authID, finalPrefixModel)
+-	}
+-
+ 	finalCompatAlias := fmt.Sprintf("alias-%d", iterations-1)
+-	foundCompatModel := false
+-	for _, a := range service.coreManager.List() {
+-		if a != nil && reg.ClientSupportsModel(a.ID, finalCompatAlias) {
+-			foundCompatModel = true
+-			break
++	deadline := time.Now().Add(2 * time.Second)
++	for {
++		if reg.ClientSupportsModel(authID, finalPrefixModel) {
++			for _, a := range service.coreManager.List() {
++				if a != nil && reg.ClientSupportsModel(a.ID, finalCompatAlias) {
++					return
++				}
++			}
+ 		}
+-	}
+-	if !foundCompatModel {
+-		t.Fatalf("expected registered openai-compatibility auth to support final model %q", finalCompatAlias)
++		if time.Now().After(deadline) {
++			t.Fatalf("expected auth %s to support %q and registered openai-compatibility auth to support %q", authID, finalPrefixModel, finalCompatAlias)
++		}
++		time.Sleep(5 * time.Millisecond)
+ 	}
+ }

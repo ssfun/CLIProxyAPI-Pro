@@ -1,0 +1,56 @@
+diff --git a/sdk/api/handlers/openai/openai_responses_websocket_prewarm_fallback_test.go b/sdk/api/handlers/openai/openai_responses_websocket_prewarm_fallback_test.go
+--- a/sdk/api/handlers/openai/openai_responses_websocket_prewarm_fallback_test.go
++++ b/sdk/api/handlers/openai/openai_responses_websocket_prewarm_fallback_test.go
+@@ -20,6 +20,7 @@ import (
+ 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
+ 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+ 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
++	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
+ 	sdkconfig "github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
+ 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+ )
+@@ -28,6 +29,7 @@ type prewarmSessionTrackingExecutor struct {
+ 	provider string
+
+ 	mu                 sync.Mutex
++	lastStreamCtx      context.Context
+ 	streamCalls        int
+ 	payloads           [][]byte
+ 	models             []string
+@@ -46,6 +48,7 @@ func (e *prewarmSessionTrackingExecutor) Execute(context.Context, *coreauth.Auth
+
+ func (e *prewarmSessionTrackingExecutor) ExecuteStream(ctx context.Context, _ *coreauth.Auth, req coreexecutor.Request, opts coreexecutor.Options) (*coreexecutor.StreamResult, error) {
+ 	e.mu.Lock()
++	e.lastStreamCtx = ctx
+ 	e.streamCalls++
+ 	callNum := e.streamCalls
+ 	e.payloads = append(e.payloads, bytes.Clone(req.Payload))
+@@ -736,6 +739,28 @@ func TestResponsesWebsocketLocalPrewarmAfterWSSwitchToPluginRoute(t *testing.T)
+ 			t.Fatalf("turn 3 type = %q, want %q", got, wsEventTypeCompleted)
+ 		}
+
++		// The peer can read response.completed while the writer still holds
++		// its lock. Signal an idle disconnect only after delivery is acknowledged.
++		codexExec.mu.Lock()
++		turnCtx := codexExec.lastStreamCtx
++		codexExec.mu.Unlock()
++		delivered := make(chan error, 1)
++		go func() {
++			err, tracked := usage.WaitStreamDelivery(turnCtx)
++			if !tracked {
++				err = errors.New("untracked WebSocket delivery")
++			}
++			delivered <- err
++		}()
++		select {
++		case err := <-delivered:
++			if err != nil {
++				t.Fatalf("turn 3 delivery: %v", err)
++			}
++		case <-time.After(5 * time.Second):
++			t.Fatal("timed out waiting for turn 3 delivery")
++		}
++
+ 		// Trigger an upstream disconnect on the replacement session channel and verify downstream receives 1009.
+ 		if !codexExec.triggerDisconnect(upstreamSessionID, &websocket.CloseError{
+ 			Code: websocket.CloseMessageTooBig,

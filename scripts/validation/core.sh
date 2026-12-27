@@ -271,7 +271,13 @@ apply_validation_fixture_adjustments() {
   local fixture_patch
   # Change test setup only, identically for candidate and baseline.
   for fixture_name in codex_live_media_loopback auth_manager_initialization pluginhost_unused_once targeted_oauth_waiter_cleanup home_codex_terminal_delivery \
-    websocket_replay_cleanup websocket_home_registry_cleanup startup_model_catalog_isolation; do
+    websocket_replay_cleanup websocket_home_registry_cleanup startup_model_catalog_isolation \
+    antigravity_refresh_cleanup openai_compat_publication websocket_prewarm_delivery; do
+    # The plugin-route prewarm tests first appeared in v8.1.39.
+    if [[ "${fixture_name}" == websocket_prewarm_delivery && \
+      ! -f "${source_root}/sdk/api/handlers/openai/openai_responses_websocket_prewarm_fallback_test.go" ]]; then
+      continue
+    fi
     # v8.1.19 keeps the active turn alive to deliver terminal errors and tests
     # immediate failures. Keep that upstream timing when its regression is present.
     if [[ "${fixture_name}" == home_codex_terminal_delivery ]] && \
