@@ -1561,14 +1561,42 @@ replace_once(
     f'func (s *Service) {catalog_builder}WithPolicy(ctx context.Context, {catalog_parameters}) {catalog_result_type} {{',
     f'func (s *Service) {catalog_builder}WithPolicy(',
 )
-replace_once(
-    antigravity_models,
-    '\tmodels = applyExcludedModels(models, excluded)\n',
-    '''\tmodels = applyExcludedModels(models, excluded)
-\tif s.proApp != nil { models = s.proApp.FilterModels(ctx, cfg, auth, models, s.coreManager) }
+# v8.1.39 moved route synthesis and aliasing into the shared publication package.
+# Only the route build runs policy. Management candidates must stay independent.
+shared_catalog = 'models, candidates := publication.BuildAntigravityCatalog(' in read(antigravity_models)
+exclude_models = 'publication.ApplyExcludedModels' if shared_catalog else 'applyExcludedModels'
+if shared_catalog:
+    publication = ROOT / 'sdk/cliproxy/modelcatalog/publication/antigravity.go'
+    insert_before(publication, '\tBusiness       bool\n',
+                  '\tFilterRoutes func([]*ModelInfo) []*ModelInfo\n', 'FilterRoutes func(')
+    replace_once(publication, 'reserved map[string]struct{}) []*ModelInfo {\n\t\tmodels = addAntigravityCatalogModelInfos',
+                 'reserved map[string]struct{}, filter func([]*ModelInfo) []*ModelInfo) []*ModelInfo {\n\t\tmodels = addAntigravityCatalogModelInfos')
+    insert_before(publication, '\t\treturn synthesizeAntigravityBareGeminiFamilyModels(models, catalog, excluded, reserved)',
+                  '\t\tif filter != nil { models = filter(models) }\n', 'models = filter(models)')
+    replace_once(publication, 'build(cloneAntigravityModelInfos(base), nil, nil)',
+                 'build(cloneAntigravityModelInfos(base), nil, nil, nil)')
+    replace_once(publication, 'build(base, opts.Excluded, explicitOAuthAliasTargets(opts.Aliases))',
+                 'build(base, opts.Excluded, explicitOAuthAliasTargets(opts.Aliases), opts.FilterRoutes)')
+    insert_before(antigravity_models, '\tmodels, candidates := publication.BuildAntigravityCatalog(',
+                  '\tvar policyPlugins []*ModelInfo\n', 'var policyPlugins []*ModelInfo')
+    insert_before(
+        antigravity_models,
+        '\t\tGroupWebSearch: hints.thinkingGroupWebSearch,',
+        '''\t\tFilterRoutes: func(native []*ModelInfo) []*ModelInfo {
+\t\t\tplugins := publication.ApplyExcludedModels(s.pluginModelsForProvider("antigravity"), excluded)
+\t\t\tnative, policyPlugins = s.filterOAuthCatalogs(ctx, cfg, auth, native, plugins)
+\t\t\treturn native
+\t\t},
 ''',
-    'if s.proApp != nil { models = s.proApp.FilterModels(ctx, cfg, auth, models, s.coreManager) }',
-)
+        'FilterRoutes: func(',
+    )
+else:
+    insert_before(
+        antigravity_models,
+        '\tmodels = synthesizeAntigravityBareGeminiFamilyModels(',
+        '\tmodels, policyPlugins := s.filterOAuthCatalogs(ctx, cfg, auth, models, applyExcludedModels(s.pluginModelsForProvider("antigravity"), excluded))\n',
+        'models, policyPlugins := s.filterOAuthCatalogs(',
+    )
 replace_once(
     antigravity_models,
     '\treturn a != nil && b != nil && a.Provider == b.Provider && a.Prefix == b.Prefix &&\n',
@@ -1704,10 +1732,10 @@ insert_before(
     'func (s *Service) registerResolvedModelsForCurrentAuth',
 )
 service_models_patterns = [
-    '''\tmodels := applyExcludedModels(result.Models, activeExcluded)
+    f'''\tmodels := {exclude_models}(result.Models, activeExcluded)
 \tmodels = applyOAuthModelAliasForAuth(cfg, providerKey, activeAuthKind, activeAuth.Attributes, models)
 ''',
-    '''\tmodels = applyExcludedModels(models, activeExcluded)
+    f'''\tmodels = {exclude_models}(models, activeExcluded)
 \tmodels = applyOAuthModelAliasForAuth(cfg, providerKey, activeAuthKind, activeAuth.Attributes, models)
 ''',
 ]
@@ -5480,8 +5508,15 @@ api_client_start = '\thttpClient := &http.Client{\n\t\tTimeout: defaultAPICallTi
 api_client_end = '\thttpClient.Transport = h.apiCallTransport(__API_CALL_TRANSPORT_ARGS__)\n'.replace(
     '__API_CALL_TRANSPORT_ARGS__', api_call_transport_args,
 )
+# v8.1.39 delegates account-track injection and redirect handling to the SDK.
+sdk_redirect = """\tif isV8 && auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "antigravity") &&
+\t\tantigravityhttp.ApplyAccountTrack(req, antigravity.AccountTrackForMetadata(auth.Metadata)) {
+\t\thttpClient.CheckRedirect = antigravityhttp.AccountTrackRedirectPolicy(httpClient.CheckRedirect)
+\t}
+"""
+legacy_redirect = r'\tif autoInjectedAccountTrack \{\n(?:\t\t[^\n]*\n)+\t\}\n'
 api_client_blocks = re.findall(
-    re.escape(api_client_start) + r'(?:\tif autoInjectedAccountTrack \{\n(?:\t\t[^\n]*\n)+\t\}\n)?' + re.escape(api_client_end),
+    re.escape(api_client_start) + f'(?:{legacy_redirect}|{re.escape(sdk_redirect)})?' + re.escape(api_client_end),
     read(api_tools),
 )
 if len(api_client_blocks) != 1:
@@ -7614,17 +7649,12 @@ func (s *Service) filterOAuthCatalogs(ctx context.Context, cfg *config.Config, a
 )
 replace_once(
     ROOT / 'sdk/cliproxy/service_models.go',
-    '''	models = applyExcludedModels(models, excluded)
-	models = applyOAuthModelAliasForAuth''',
-    '''	models, staticModels = s.filterOAuthCatalogs(ctx, cfg, a, applyExcludedModels(models, excluded), applyExcludedModels(staticModels, excluded))
-	models = applyOAuthModelAliasForAuth''',
-    '''	models, staticModels = s.filterOAuthCatalogs(ctx, cfg, a, applyExcludedModels(models, excluded), applyExcludedModels(staticModels, excluded))
-	models = applyOAuthModelAliasForAuth''',
+    f'\tmodels = {exclude_models}(models, excluded)\n\tmodels = applyOAuthModelAliasForAuth',
+    f'\tmodels, staticModels = s.filterOAuthCatalogs(ctx, cfg, a, {exclude_models}(models, excluded), {exclude_models}(staticModels, excluded))\n\tmodels = applyOAuthModelAliasForAuth',
 )
 replace_once(
     ROOT / 'sdk/cliproxy/service_models.go',
-    '\tmodels = appendDistinctModels(models, applyExcludedModels(staticModels, excluded))',
-    '\tmodels = appendDistinctModels(models, staticModels)',
+    f'\tmodels = appendDistinctModels(models, {exclude_models}(staticModels, excluded))',
     '\tmodels = appendDistinctModels(models, staticModels)',
 )
 replace_all_exact(
@@ -7644,12 +7674,6 @@ replace_all_exact(
     'models = s.appendPluginModels(providerKey, nil, nil)',
     'models = s.applyOAuthPolicy(ctx, cfg, a, s.appendPluginModels(providerKey, nil, nil))',
     1,
-)
-replace_once(
-    ROOT / 'sdk/cliproxy/antigravity_models.go',
-    '\tif s.proApp != nil { models = s.proApp.FilterModels(ctx, cfg, auth, models, s.coreManager) }',
-    '\tmodels, policyPlugins := s.filterOAuthCatalogs(ctx, cfg, auth, models, applyExcludedModels(s.pluginModelsForProvider("antigravity"), excluded))',
-    '\tmodels, policyPlugins := s.filterOAuthCatalogs(ctx, cfg, auth, models, applyExcludedModels(s.pluginModelsForProvider("antigravity"), excluded))',
 )
 replace_once(
     ROOT / 'sdk/cliproxy/antigravity_models.go',

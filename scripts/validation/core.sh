@@ -155,11 +155,19 @@ PY
 }
 
 apply_candidate_customization() {
+  local catalog=sdk/cliproxy/modelcatalog/publication/antigravity.go
+  local surface_args=(--ignore internal/registry/models/models.json)
+  if [[ -f "${upstream_root}/${catalog}" ]]; then
+    native_test_packages+=("./${catalog%/*}")
+  else
+    # Before v8.1.39 the catalog was built entirely in antigravity_models.go.
+    surface_args+=(--allow-unmodified "${catalog}")
+  fi
   python3 "${repo_root}/cliproxyapi-pro-core/patches/apply_upstream_patches.py" || return
   python3 "${repo_root}/scripts/validation/check_patch_surface.py" \
     "${upstream_root}" \
     "${repo_root}/scripts/validation/contracts/core-upstream-modified-files.txt" \
-    --ignore internal/registry/models/models.json || return
+    "${surface_args[@]}" || return
   go -C "${upstream_root}" mod tidy || return
   git -C "${upstream_root}" diff --check || return
 }
