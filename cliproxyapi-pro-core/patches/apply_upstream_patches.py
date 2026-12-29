@@ -1541,17 +1541,10 @@ insert_before(
 
 # Native dynamic Antigravity catalogs bypass the common model pipeline.
 antigravity_models = ROOT / 'sdk/cliproxy/antigravity_models.go'
-# v8.1.16 publishes the management candidates alongside the routable models.
-if 'func (s *Service) antigravityModelsAndCandidatesForHintsWithConfig(' in read(antigravity_models):
-    catalog_builder = 'antigravityModelsAndCandidatesForHints'
-    catalog_outputs = 'models, candidates'
-    catalog_result_type = '([]*ModelInfo, []*ModelInfo)'
-    registry_method = 'ReplaceClientModelsWithCandidates'
-else:
-    catalog_builder = 'antigravityModelsForHints'
-    catalog_outputs = 'models'
-    catalog_result_type = '[]*ModelInfo'
-    registry_method = 'ReplaceClientModels'
+catalog_builder = 'antigravityModelsAndCandidatesForHints'
+catalog_outputs = 'models, candidates'
+catalog_result_type = '([]*ModelInfo, []*ModelInfo)'
+registry_method = 'ReplaceClientModelsWithCandidates'
 catalog_parameters = 'auth *coreauth.Auth, hints antigravityModelCapabilityHints, cfg *config.Config'
 catalog_signature = f'func (s *Service) {catalog_builder}WithConfig({catalog_parameters}) {catalog_result_type} {{'
 registry_call = f'reg.{registry_method}(current.ID, providerKey, expectedRegEpoch, {catalog_outputs})'
@@ -1564,40 +1557,30 @@ replace_once(
 )
 # v8.1.39 moved route synthesis and aliasing into the shared publication package.
 # Only the route build runs policy. Management candidates must stay independent.
-shared_catalog = 'models, candidates := publication.BuildAntigravityCatalog(' in read(antigravity_models)
-exclude_models = 'publication.ApplyExcludedModels' if shared_catalog else 'applyExcludedModels'
-if shared_catalog:
-    publication = ROOT / 'sdk/cliproxy/modelcatalog/publication/antigravity.go'
-    insert_before(publication, '\tBusiness       bool\n',
-                  '\tFilterRoutes func([]*ModelInfo) []*ModelInfo\n', 'FilterRoutes func(')
-    replace_once(publication, 'reserved map[string]struct{}) []*ModelInfo {\n\t\tmodels = addAntigravityCatalogModelInfos',
-                 'reserved map[string]struct{}, filter func([]*ModelInfo) []*ModelInfo) []*ModelInfo {\n\t\tmodels = addAntigravityCatalogModelInfos')
-    insert_before(publication, '\t\treturn synthesizeAntigravityBareGeminiFamilyModels(models, catalog, excluded, reserved)',
-                  '\t\tif filter != nil { models = filter(models) }\n', 'models = filter(models)')
-    replace_once(publication, 'build(cloneAntigravityModelInfos(base), nil, nil)',
-                 'build(cloneAntigravityModelInfos(base), nil, nil, nil)')
-    replace_once(publication, 'build(base, opts.Excluded, explicitOAuthAliasTargets(opts.Aliases))',
-                 'build(base, opts.Excluded, explicitOAuthAliasTargets(opts.Aliases), opts.FilterRoutes)')
-    insert_before(antigravity_models, '\tmodels, candidates := publication.BuildAntigravityCatalog(',
-                  '\tvar policyPlugins []*ModelInfo\n', 'var policyPlugins []*ModelInfo')
-    insert_before(
-        antigravity_models,
-        '\t\tGroupWebSearch: hints.thinkingGroupWebSearch,',
-        '''\t\tFilterRoutes: func(native []*ModelInfo) []*ModelInfo {
+publication = ROOT / 'sdk/cliproxy/modelcatalog/publication/antigravity.go'
+insert_before(publication, '\tBusiness       bool\n',
+              '\tFilterRoutes func([]*ModelInfo) []*ModelInfo\n', 'FilterRoutes func(')
+replace_once(publication, 'reserved map[string]struct{}) []*ModelInfo {\n\t\tmodels = addAntigravityCatalogModelInfos',
+             'reserved map[string]struct{}, filter func([]*ModelInfo) []*ModelInfo) []*ModelInfo {\n\t\tmodels = addAntigravityCatalogModelInfos')
+insert_before(publication, '\t\treturn synthesizeAntigravityBareGeminiFamilyModels(models, catalog, excluded, reserved)',
+              '\t\tif filter != nil { models = filter(models) }\n', 'models = filter(models)')
+replace_once(publication, 'build(cloneAntigravityModelInfos(base), nil, nil)',
+             'build(cloneAntigravityModelInfos(base), nil, nil, nil)')
+replace_once(publication, 'build(base, opts.Excluded, explicitOAuthAliasTargets(opts.Aliases))',
+             'build(base, opts.Excluded, explicitOAuthAliasTargets(opts.Aliases), opts.FilterRoutes)')
+insert_before(antigravity_models, '\tmodels, candidates := publication.BuildAntigravityCatalog(',
+              '\tvar policyPlugins []*ModelInfo\n', 'var policyPlugins []*ModelInfo')
+insert_before(
+    antigravity_models,
+    '\t\tGroupWebSearch: hints.thinkingGroupWebSearch,',
+    '''\t\tFilterRoutes: func(native []*ModelInfo) []*ModelInfo {
 \t\t\tplugins := publication.ApplyExcludedModels(s.pluginModelsForProvider("antigravity"), excluded)
 \t\t\tnative, policyPlugins = s.filterOAuthCatalogs(ctx, cfg, auth, native, plugins)
 \t\t\treturn native
 \t\t},
 ''',
-        'FilterRoutes: func(',
-    )
-else:
-    insert_before(
-        antigravity_models,
-        '\tmodels = synthesizeAntigravityBareGeminiFamilyModels(',
-        '\tmodels, policyPlugins := s.filterOAuthCatalogs(ctx, cfg, auth, models, applyExcludedModels(s.pluginModelsForProvider("antigravity"), excluded))\n',
-        'models, policyPlugins := s.filterOAuthCatalogs(',
-    )
+    'FilterRoutes: func(',
+)
 replace_once(
     antigravity_models,
     '\treturn a != nil && b != nil && a.Provider == b.Provider && a.Prefix == b.Prefix &&\n',
@@ -1705,23 +1688,18 @@ replace_once(
 service_executors = ROOT / 'sdk/cliproxy/service_executors.go'
 # Keep the upstream identity/registry-epoch fence inside the Pro queue-token
 # gate. Neither layer may adopt a newer publication while an old task finishes.
-supports_model_candidates = 'func (s *Service) registerResolvedModelsWithCandidatesForAuthFenced(' in read(service_executors)
 registration_wrapper = '''func (s *Service) registerResolvedModelsForCurrentAuth(ctx context.Context, a *coreauth.Auth, fence modelRegistrationFence, providerKey string, models []*ModelInfo) bool {
-'''
-fenced_registration = 's.registerResolvedModelsForAuthFenced(a, fence, providerKey, models)'
-if supports_model_candidates:
-    registration_wrapper += '''\treturn s.registerResolvedModelsWithCandidatesForCurrentAuth(ctx, a, fence, providerKey, models, nil)
+\treturn s.registerResolvedModelsWithCandidatesForCurrentAuth(ctx, a, fence, providerKey, models, nil)
 }
 
 func (s *Service) registerResolvedModelsWithCandidatesForCurrentAuth(ctx context.Context, a *coreauth.Auth, fence modelRegistrationFence, providerKey string, models, candidates []*ModelInfo) bool {
 '''
-    fenced_registration = 's.registerResolvedModelsWithCandidatesForAuthFenced(a, fence, providerKey, models, candidates)'
 insert_before(
     service_executors,
     '// registerResolvedModelsForAuthFenced publishes models only if fence still\n',
     registration_wrapper + '''\tvar published bool
 \tcurrent := s.withCurrentAuthModelCommit(ctx, a, func() {
-\t\tpublished = ''' + fenced_registration + '''
+\t\tpublished = s.registerResolvedModelsWithCandidatesForAuthFenced(a, fence, providerKey, models, candidates)
 \t})
 \tif !current && a != nil {
 \t\tlog.WithFields(log.Fields{"auth_id": a.ID, "provider": providerKey}).Warnf("model registration for auth %s was superseded before publication; discarded the stale queue result", a.ID)
@@ -1732,26 +1710,16 @@ insert_before(
 ''',
     'func (s *Service) registerResolvedModelsForCurrentAuth',
 )
-service_models_patterns = [
-    f'''\tmodels := {exclude_models}(result.Models, activeExcluded)
+service_models_pattern = '''\tmodels = publication.ApplyExcludedModels(models, activeExcluded)
 \tmodels = applyOAuthModelAliasForAuth(cfg, providerKey, activeAuthKind, activeAuth.Attributes, models)
-''',
-    f'''\tmodels = {exclude_models}(models, activeExcluded)
-\tmodels = applyOAuthModelAliasForAuth(cfg, providerKey, activeAuthKind, activeAuth.Attributes, models)
-''',
-]
-service_models_text = read(service_executors)
-service_models_pattern = next((x for x in service_models_patterns if x in service_models_text), None)
-if service_models_pattern is None:
-    raise SystemExit('expected service model publication anchor')
+'''
 replace_once(service_executors, service_models_pattern, service_models_pattern.replace('\n\tmodels = applyOAuthModelAliasForAuth', '\n\tmodels = s.applyOAuthPolicy(ctx, cfg, activeAuth, models)\n\tmodels = applyOAuthModelAliasForAuth'), 'models = s.applyOAuthPolicy(ctx, cfg, activeAuth, models)')
 
-plugin_registration = 'registerResolvedModelsWithCandidates' if supports_model_candidates else 'registerResolvedModels'
 replace_all_exact(
     service_executors,
-    f's.{plugin_registration}ForAuthFenced(activeAuth, publicationFence,',
-    f's.{plugin_registration}ForCurrentAuth(ctx, activeAuth, publicationFence,',
-    2 if supports_model_candidates else 1,
+    's.registerResolvedModelsWithCandidatesForAuthFenced(activeAuth, publicationFence,',
+    's.registerResolvedModelsWithCandidatesForCurrentAuth(ctx, activeAuth, publicationFence,',
+    2,
 )
 
 replace_once(
@@ -1886,29 +1854,24 @@ replace_once(
 ''',
     'ctx = s.beginAuthModelRegistration(ctx, a.ID)',
 )
-has_provider_config_guard = any(guard in read(service_models) for guard in (
-    'if provider == constant.GoogleUltra && !googleultra.IsConfigured(cfg) {',
-    'if !sdkAuth.OAuthProviderEnabled(cfg, provider) {',
-))
 replace_all_exact(
     service_models,
     's.unregisterModelsForAuthFenced(a, fence)',
     's.unregisterModelsForCurrentAuth(ctx, a, fence)',
-    6 if has_provider_config_guard else 5,
+    6,
 )
-write(
+replace_all_exact(
     service_models,
-    read(service_models).replace(
-        's.registerResolvedModelsForAuthFenced(a, fence,',
-        's.registerResolvedModelsForCurrentAuth(ctx, a, fence,',
-    ),
+    's.registerResolvedModelsForAuthFenced(a, fence,',
+    's.registerResolvedModelsForCurrentAuth(ctx, a, fence,',
+    6,
 )
 
 replace_all_exact(
     service_executors,
     'return true, s.unregisterModelsForAuthFenced(activeAuth, publicationFence)',
     'return true, s.unregisterModelsForCurrentAuth(ctx, activeAuth, publicationFence)',
-    2 if supports_model_candidates else 1,
+    2,
 )
 
 replace_once(
@@ -3342,8 +3305,7 @@ stream_provider_error = '''\tif errMsg != nil {
 \t\treturn nil, nil, errChan
 \t}
 '''
-if 'filterExecutionProvidersForOpenAIImage(' in read(handlers_stream_source):
-    stream_provider_setup += '''\texplicitProvider := strings.TrimSpace(execOptions.ForcedProvider) != "" || strings.TrimSpace(routeDecision.Provider) != ""
+stream_provider_setup += '''\texplicitProvider := strings.TrimSpace(execOptions.ForcedProvider) != "" || strings.TrimSpace(routeDecision.Provider) != ""
 \tproviders, errMsg = filterExecutionProvidersForOpenAIImage(entryProtocol, normalizedModel, originalRequestedModel, providers, explicitProvider)
 ''' + stream_provider_error
 stream_metadata = '\treqMeta := requestExecutionMetadata(ctx)\n'
@@ -3823,14 +3785,8 @@ replace_once(
     'meta[coreexecutor.SpeedMetadataKey] = speed',
 )
 
-# Upstream v7.3.19 owns Chat Completions service-tier normalization, including
-# fast, priority, and ultrafast. Keep regression coverage without rewriting it.
+# The native tables cover service tiers except this trimmed Chat input.
 queue_go_source('internal/translator/codex/openai/chat-completions/codex_fast_service_tier_test.go')
-
-# Upstream v7.3.8 owns Responses service-tier normalization, including the
-# fast alias and ultrafast tier. Keep a regression test without rewriting the
-# upstream implementation so new tiers are not accidentally removed here.
-queue_go_source('internal/translator/codex/openai/responses/codex_fast_service_tier_test.go')
 
 usage_manager = ROOT / 'sdk/cliproxy/usage/manager.go'
 replace_once(
@@ -3999,17 +3955,10 @@ add_go_import(
     f'\tcoreusage "{import_path("sdk/cliproxy/usage")}"\n',
 )
 
-# Both native stream layouts create cancellable attempt contexts before the
-# initial call and two possible 401 retries. In v8.1.9 a route error still creates
-# that context, but never invokes the executor. Keep cancellation and refresh
-# callback setup intact while excluding that non-executed route from Pro counts.
-direct_stream_attempt = '''\t\tattemptCtx := startAttempt(execCtx)
-\t\tstartStream := time.Now()
-\t\tstreamResult, errStream := executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)
-\t\tsyncActiveAuth()
-'''
+# Count only executor invocations, preserving upstream retry clocks and cancellation.
 guarded_stream_attempt = '''\t\tattemptCtx := startAttempt(execCtx)
 \t\tstartStream := time.Now()
+\t\tattemptStart := startStream
 \t\tvar streamResult *cliproxyexecutor.StreamResult
 \t\terrStream := errIntercept
 \t\tif errStream == nil {
@@ -4020,55 +3969,27 @@ guarded_stream_attempt = '''\t\tattemptCtx := startAttempt(execCtx)
 stream_attempt_source = read(auth_conductor_stream)
 stream_retry_setup = '''\t\t\t\t\tattemptCtx = startAttempt(execCtx)
 \t\t\t\t\tstartRetry := time.Now()
+\t\t\t\t\tattemptStart = startRetry
 '''
-# v8.1.28 passes the successful attempt's start time to result accounting.
-# Match the initial timestamp and both retry resets together, leaving them intact.
-if '\t\tattemptStart := startStream\n' in stream_attempt_source:
-    guarded_stream_attempt = guarded_stream_attempt.replace(
-        '\t\tstartStream := time.Now()\n',
-        '\t\tstartStream := time.Now()\n\t\tattemptStart := startStream\n',
-    )
-    stream_retry_setup += '\t\t\t\t\tattemptStart = startRetry\n'
 stream_retry_call = 'executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)\n'
 stream_retries = (
     stream_retry_setup + '\t\t\t\t\tstreamResult, errStream = ' + stream_retry_call,
     stream_retry_setup + '\t\t\t\t\tretryStream, retryErr := ' + stream_retry_call,
 )
-if (sum(stream_attempt_source.count(layout) for layout in (direct_stream_attempt, guarded_stream_attempt)) != 1
+if (stream_attempt_source.count(guarded_stream_attempt) != 1
         or stream_attempt_source.count('startAttempt(') != 3
         or stream_attempt_source.count('executor.ExecuteStream(') != 3
         or any(stream_attempt_source.count(retry) != 1 for retry in stream_retries)):
     raise SystemExit(f'unsupported stream attempt layout in {auth_conductor_stream}')
 stream_context_creation = '''\t\t\tvar attemptCtx context.Context
 \t\t\tattemptCtx, cancelAttempt = context.WithCancel(parent)
-\t\t\tattemptCtx = m.withExecutionAuthRefresh(attemptCtx, executionAuthRefreshOptions{
-'''
-stream_context_creation_with_attempt_marker = '''\t\t\tvar attemptCtx context.Context
-\t\t\tattemptCtx, cancelAttempt = context.WithCancel(parent)
 \t\t\tattemptCtx = pluginwire.WithAttempt(attemptCtx)
 \t\t\tattemptCtx = m.withExecutionAuthRefresh(attemptCtx, executionAuthRefreshOptions{
 '''
-if guarded_stream_attempt in stream_attempt_source:
-    tracked_stream_context = stream_context_creation.replace(
-        '\t\t\tattemptCtx, cancelAttempt =',
-        '\t\t\tif errIntercept == nil {\n'
-        '\t\t\t\tparent = coreusage.NextAttemptContext(parent)\n'
-        '\t\t\t}\n'
-        '\t\t\tattemptCtx, cancelAttempt =',
-    )
-    queue_go_source('sdk/cliproxy/auth/conductor_route_attempt_pro_test.go')
-else:
-    tracked_stream_context = stream_context_creation.replace(
-        'context.WithCancel(parent)', 'context.WithCancel(coreusage.NextAttemptContext(parent))',
-    )
-tracked_stream_context_with_attempt_marker = stream_context_creation_with_attempt_marker.replace(
-    'context.WithCancel(parent)', 'context.WithCancel(coreusage.NextAttemptContext(parent))',
-)
-# Core v8.1.31 may already attach an attempt index to the execution context
-# before entering the stream bridge. Preserve it to avoid counting the first
-# real invocation as retry 1.
-tracked_stream_context_with_attempt_marker = tracked_stream_context_with_attempt_marker.replace(
-    'attemptCtx, cancelAttempt = context.WithCancel(coreusage.NextAttemptContext(parent))',
+queue_go_source('sdk/cliproxy/auth/conductor_route_attempt_pro_test.go')
+# An attempt index may already have been assigned before entering the bridge.
+tracked_stream_context = stream_context_creation.replace(
+    'attemptCtx, cancelAttempt = context.WithCancel(parent)',
     'if errIntercept == nil {\n'
     '\t\t\t\tif _, ok := coreusage.AttemptIndexFromContext(parent); !ok {\n'
     '\t\t\t\t\tparent = coreusage.NextAttemptContext(parent)\n'
@@ -4076,39 +3997,10 @@ tracked_stream_context_with_attempt_marker = tracked_stream_context_with_attempt
     '\t\t\t}\n'
     '\t\t\tattemptCtx, cancelAttempt = context.WithCancel(parent)',
 )
-if tracked_stream_context in stream_attempt_source or tracked_stream_context_with_attempt_marker in stream_attempt_source:
-    pass
-elif stream_context_creation in stream_attempt_source:
-    replace_all_exact(auth_conductor_stream, stream_context_creation, tracked_stream_context, expected_count=1)
-elif stream_context_creation_with_attempt_marker in stream_attempt_source:
-    replace_all_exact(
-        auth_conductor_stream,
-        stream_context_creation_with_attempt_marker,
-        tracked_stream_context_with_attempt_marker,
-        expected_count=1,
-    )
-else:
-    raise SystemExit(f'unsupported stream context layout in {auth_conductor_stream}')
+replace_all_exact(auth_conductor_stream, stream_context_creation, tracked_stream_context, expected_count=1)
 
-# Keep the stream patch fragment bounded for the source-replay contract tests.
-replace_all_exact(auth_conductor_stream, '__stream_patch_fragment_end__', '__stream_patch_fragment_end__', expected_count=0)
-
-# Contract replay executes only the stream patch fragment without the earlier
-# conductor path setup. Keep that fragment self-contained for replay.
-if 'auth_conductor' not in globals():
-    auth_conductor = None
-
-# v8.1.9 carries request-route errors through result accounting without calling
-# the executor. Count only a real invocation, preserving its guard and the
-# native active-auth synchronization used after in-execution credential refresh.
+# Preserve the route failure guard and active-auth synchronization.
 for attempt_method in ('Execute', 'CountTokens'):
-    if auth_conductor is None:
-        continue
-    direct_attempt = (
-        '\t\t\tvar preRefreshExecErr error\n'
-        f'\t\t\tresp, errExec := executor.{attempt_method}(execCtx, auth, execReq, execOpts)\n'
-        '\t\t\tsyncActiveAuth()\n'
-    )
     guarded_attempt = (
         '\t\t\tvar preRefreshExecErr error\n'
         '\t\t\tvar resp cliproxyexecutor.Response\n'
@@ -4118,30 +4010,15 @@ for attempt_method in ('Execute', 'CountTokens'):
         '\t\t\t}\n'
         '\t\t\tsyncActiveAuth()\n'
     )
-    attempt_layouts = (
-        (direct_attempt, direct_attempt.replace(
-            '\t\t\tresp, errExec :=',
-            '\t\t\texecCtx = coreusage.NextAttemptContext(execCtx)\n\t\t\tresp, errExec :=',
-        )),
-        (guarded_attempt, guarded_attempt.replace(
-            '\t\t\t\tresp, errExec =',
-            '\t\t\t\texecCtx = coreusage.NextAttemptContext(execCtx)\n\t\t\t\tresp, errExec =',
-        )),
+    tracked_attempt = guarded_attempt.replace(
+        '\t\t\t\tresp, errExec =',
+        '\t\t\t\texecCtx = coreusage.NextAttemptContext(execCtx)\n\t\t\t\tresp, errExec =',
     )
     attempt_source = read(auth_conductor)
-    unpatched_attempts = sum(attempt_source.count(old) for old, _ in attempt_layouts)
-    patched_attempts = sum(attempt_source.count(new) for _, new in attempt_layouts)
-    if unpatched_attempts == 0 and patched_attempts == 1:
-        continue
-    if unpatched_attempts != 1 or patched_attempts != 0:
-        raise SystemExit(
-            f'unsupported initial {attempt_method} attempt layout in {auth_conductor}: '
-            f'unpatched={unpatched_attempts}, patched={patched_attempts}'
-        )
-    old_attempt, new_attempt = next(
-        (old, new) for old, new in attempt_layouts if old in attempt_source
-    )
-    replace_once(auth_conductor, old_attempt, new_attempt)
+    if (attempt_source.count(guarded_attempt) + attempt_source.count(tracked_attempt) != 1
+            or attempt_source.count(f'resp, errExec := executor.{attempt_method}(execCtx, auth, execReq, execOpts)')):
+        raise SystemExit(f'unsupported initial {attempt_method} attempt layout in {auth_conductor}')
+    replace_once(auth_conductor, guarded_attempt, tracked_attempt)
 
 for target, old_call, new_call, marker in (
     (
@@ -4170,34 +4047,24 @@ closure_execution = '''\t\t\texecutorCtx := execCtx
 \t\t\tif countTokens {
 \t\t\t\texecutorCtx = withAccessTokenFingerprintObserver(execCtx, setEffectiveAuth)
 \t\t\t}
+\t\t\texecutor := executorForAuth(selection.Executor, preparedAuth)
 \t\t\texecute := func() (cliproxyexecutor.Response, error) {
 \t\t\t\tif countTokens {
-\t\t\t\t\treturn selection.Executor.CountTokens(executorCtx, preparedAuth, execReq, execOpts)
+\t\t\t\t\treturn executor.CountTokens(executorCtx, preparedAuth, execReq, execOpts)
 \t\t\t\t}
-\t\t\t\treturn selection.Executor.Execute(execCtx, preparedAuth, execReq, execOpts)
+\t\t\t\treturn executor.Execute(execCtx, preparedAuth, execReq, execOpts)
 \t\t\t}
 '''
-tracked_closure_execution = '''\t\t\texecute := func() (cliproxyexecutor.Response, error) {
+tracked_closure_execution = '''\t\t\texecutor := executorForAuth(selection.Executor, preparedAuth)
+\t\t\texecute := func() (cliproxyexecutor.Response, error) {
 \t\t\t\tattemptCtx := coreusage.NextAttemptContext(execCtx)
 \t\t\t\tif countTokens {
 \t\t\t\t\tattemptCtx = withAccessTokenFingerprintObserver(attemptCtx, setEffectiveAuth)
-\t\t\t\t\treturn selection.Executor.CountTokens(attemptCtx, preparedAuth, execReq, execOpts)
+\t\t\t\t\treturn executor.CountTokens(attemptCtx, preparedAuth, execReq, execOpts)
 \t\t\t\t}
-\t\t\t\treturn selection.Executor.Execute(attemptCtx, preparedAuth, execReq, execOpts)
+\t\t\t\treturn executor.Execute(attemptCtx, preparedAuth, execReq, execOpts)
 \t\t\t}
 '''
-# v8 resolves the executor for the prepared auth before invoking the closure.
-# Keep that selection for both token counting and execution, including retries.
-home_executor_selection = '\t\t\texecutor := executorForAuth(selection.Executor, preparedAuth)\n'
-if home_executor_selection in read(auth_conductor_home_execution):
-    closure_execution = closure_execution.replace(
-        '\t\t\texecute := func()', home_executor_selection + '\t\t\texecute := func()', 1,
-    ).replace('selection.Executor.CountTokens(', 'executor.CountTokens(').replace(
-        'selection.Executor.Execute(', 'executor.Execute(',
-    )
-    tracked_closure_execution = home_executor_selection + tracked_closure_execution.replace(
-        'selection.Executor.CountTokens(', 'executor.CountTokens(',
-    ).replace('selection.Executor.Execute(', 'executor.Execute(')
 replace_once(
     auth_conductor_home_execution,
     closure_execution,
@@ -4432,24 +4299,7 @@ insert_before(
 
 openai_compat_execute = ROOT / 'internal/runtime/executor/openai_compat_executor.go'
 openai_compat_text = read(openai_compat_execute)
-openai_compat_legacy_anchor = '''\thelps.AppendAPIResponseChunk(ctx, e.cfg, body)
-\treporter.ObserveResponseModel(body)
-\t// Ensure we at least record the request even if upstream doesn't return usage
-\t// Translate response back to source format when needed
-'''
-if openai_compat_legacy_anchor in openai_compat_text:
-    replace_once(
-        openai_compat_execute,
-        openai_compat_legacy_anchor,
-        '''\thelps.AppendAPIResponseChunk(ctx, e.cfg, body)
-\treporter.ObserveResponseModel(body)
-\t// Translate response back to source format before publishing success. A
-\t// translator panic is an upstream-attempt failure and must win the one-shot
-\t// terminal usage publication while retaining the parsed token detail.
-''',
-        'translator panic is an upstream-attempt failure',
-    )
-elif openai_compat_text.count('\t// Ensure we at least record the request even if upstream doesn\'t return usage\n') != 1:
+if openai_compat_text.count('\t// Ensure we at least record the request even if upstream doesn\'t return usage\n') != 1:
     raise SystemExit('expected native OpenAI compatibility response handling in openai_compat_executor.go')
 replace_once(
     openai_compat_execute,
@@ -4461,10 +4311,7 @@ replace_once(
 )
 
 # Preserve the upstream diagnostic when the translator supplies patch state.
-patch_error = 'statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage'
-if 'diagnostic: patch.Diagnostic' in openai_compat_text:
-    patch_error += ', diagnostic: patch.Diagnostic'
-patch_error += '}'
+patch_error = 'statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage, diagnostic: patch.Diagnostic}'
 replace_once(
     openai_compat_execute,
     '''\tif helps.ApplyPatchTranslationError(param) != nil || len(out) == 0 {
@@ -4508,7 +4355,8 @@ replace_once(
     'publishStreamFailure := func(errStream error)',
 )
 # Newer Core delivers EOF through the same callback as translated frames.
-shared_delivery = 'deliverTranslated(helps.FinalizeApplyPatchStream(param))' in openai_compat_text
+if 'deliverTranslated(helps.FinalizeApplyPatchStream(param))' not in openai_compat_text:
+    raise SystemExit('expected native OpenAI-compatible stream delivery')
 record_failure = 'helps.RecordApplyPatchStreamFailure(ctx, param, reporter, '
 record_with_usage = 'helps.RecordApplyPatchStreamFailureWithUsage(ctx, param, reporter, &streamUsage, '
 gateway_error = 'statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage}'
@@ -4516,28 +4364,17 @@ replace_all_exact(
     openai_compat_execute,
     record_failure + gateway_error + ')',
     record_with_usage + gateway_error + ')',
-    1 if shared_delivery else 2,
+    1,
 )
-if shared_delivery:
-    replace_once(
-        openai_compat_execute,
-        'failed := ' + record_failure + 'patchErr)',
-        'failed := ' + record_with_usage + 'patchErr)',
-    )
-else:
-    replace_once(
-        openai_compat_execute,
-        'helps.EndApplyPatchStream(ctx, param, reporter, out, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})',
-        'endApplyPatchStreamWithUsage(ctx, param, reporter, out, &streamUsage, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})',
-        'endApplyPatchStreamWithUsage(ctx, param, reporter, out, &streamUsage',
-    )
+replace_once(
+    openai_compat_execute,
+    'failed := ' + record_failure + 'patchErr)',
+    'failed := ' + record_with_usage + 'patchErr)',
+)
 openai_stream_text = read(openai_compat_execute)
 deferred_stream_publish = '''\t\tdefer streamUsage.Publish(ctx, reporter)
 '''
-deferred_stream_publish_count = openai_stream_text.count(deferred_stream_publish)
-if deferred_stream_publish_count == 1:
-    openai_stream_text = openai_stream_text.replace(deferred_stream_publish, '', 1)
-elif openai_stream_text.count('streamUsage.Publish(ctx, reporter)') == 0:
+if deferred_stream_publish in openai_stream_text or 'streamUsage.Publish(ctx, reporter)' not in openai_stream_text:
     raise SystemExit('expected OpenAI-compatible stream usage publish')
 openai_stream_start = '''func (e *OpenAICompatExecutor) ExecuteStream'''
 openai_stream_end = '''func (e *OpenAICompatExecutor) executeImagesStream'''
@@ -4568,20 +4405,8 @@ openai_stream_body = openai_stream_body.replace(
 stream_cancel_return = '''\t\t\t\tcase <-ctx.Done():
 \t\t\t\t\treturn
 '''
-stream_cancel_count = openai_stream_body.count(stream_cancel_return)
-if stream_cancel_count == 1:
-    openai_stream_body = openai_stream_body.replace(
-        stream_cancel_return,
-        '''\t\t\t\tcase <-ctx.Done():
-\t\t\t\t\tpublishStreamFailure(ctx.Err())
-\t\t\t\t\treturn
-''',
-        stream_cancel_count,
-    )
-elif 'ctx.Err()' not in openai_stream_body:
-    raise SystemExit(
-        f'expected OpenAI-compatible stream cancellation handling, found {stream_cancel_count}'
-    )
+if stream_cancel_return in openai_stream_body or 'ctx.Err()' not in openai_stream_body:
+    raise SystemExit('expected native OpenAI-compatible stream cancellation handling')
 stream_scan_failure = '''\t\t\treporter.PublishFailure(ctx, errScan)
 '''
 if openai_stream_body.count(stream_scan_failure) != 1:
@@ -5039,68 +4864,15 @@ replace_once(
 ''',
 )
 
-# Upstream v8.0.52 owns model-stream startup cancellation and plugin-instance
-# fencing through begin/abort/complete. Preserve that lifecycle and only close
-# the registered stream if serializing its RPC response fails.
-host_stream_callbacks = ROOT / 'internal/pluginhost/host_model_stream_callbacks.go'
-host_stream_old_response = '''\treturn marshalRPCResult(pluginapi.HostModelStreamResponse{
-\t\tStatusCode: stream.StatusCode,
-\t\tHeaders:    cloneHeader(stream.Headers),
-\t\tStreamID:   streamID,
-\t})
-'''
-host_stream_new_response = '''\trawResponse, errMarshal := marshalRPCResult(pluginapi.HostModelStreamResponse{
-\t\tStatusCode: stream.StatusCode,
-\t\tHeaders:    cloneHeader(stream.Headers),
-\t\tStreamID:   streamID,
-\t})
-\tif errMarshal != nil {
-\t\th.modelStreams.close(callerPluginID, callerInstance, streamID)
-\t\treturn nil, errMarshal
-\t}
-\treturn rawResponse, nil
-'''
-if host_stream_old_response in read(host_stream_callbacks):
-    replace_once(host_stream_callbacks, host_stream_old_response, host_stream_new_response, 'rawResponse, errMarshal := marshalRPCResult(pluginapi.HostModelStreamResponse{')
-elif host_stream_new_response not in read(host_stream_callbacks):
-    host_stream_native_response = '''\treturn pluginapi.HostModelStreamResponse{
-\t\tStatusCode: stream.StatusCode,
-\t\tHeaders:    cloneHeader(stream.Headers),
-\t\tStreamID:   streamID,
-\t}, nil
-'''
-    host_stream_native_replacement = '''\tout := pluginapi.HostModelStreamResponse{
-\t\tStatusCode: stream.StatusCode,
-\t\tHeaders:    cloneHeader(stream.Headers),
-\t\tStreamID:   streamID,
-\t}
-\treturn out, nil
-'''
-    if host_stream_native_response in read(host_stream_callbacks):
-        replace_once(host_stream_callbacks, host_stream_native_response, host_stream_native_replacement, 'out := pluginapi.HostModelStreamResponse{')
-    else:
-        raise SystemExit(f'unsupported host model stream response layout in {host_stream_callbacks}')
-
 queue_go_source('internal/pluginstore/autoinstall.go')
 
 queue_go_source('internal/pluginstore/autoinstall_test.go')
 
 auth_provider_source = ROOT / 'internal/pluginhost/auth_provider.go'
-auth_provider_old_parse = '''\treq.RawJSON = bytes.Clone(req.RawJSON)
-\tresp, errParse := provider.ParseAuth(ctx, req)
-'''
-auth_provider_new_parse = '''\treq.RawJSON = normalizePluginStorageJSON(req.Provider, bytes.Clone(req.RawJSON))
-\tresp, errParse := provider.ParseAuth(ctx, req)
-'''
 auth_provider_adapted_parse = '''\treq.RawJSON = normalizePluginStorageJSON(req.Provider, req.RawJSON)
 \tresp, errParse := provider.ParseAuth(ctx, req)
 '''
-if auth_provider_old_parse in read(auth_provider_source):
-    replace_once(auth_provider_source, auth_provider_old_parse, auth_provider_new_parse, 'normalizePluginStorageJSON(req.Provider, bytes.Clone(req.RawJSON))')
-elif '\tresp, errParse := provider.ParseAuth(ctx, req)\n' in read(auth_provider_source):
-    replace_once(auth_provider_source, '\tresp, errParse := provider.ParseAuth(ctx, req)\n', auth_provider_adapted_parse, 'normalizePluginStorageJSON(req.Provider, req.RawJSON)')
-elif auth_provider_new_parse not in read(auth_provider_source) and auth_provider_adapted_parse not in read(auth_provider_source):
-    raise SystemExit(f'unsupported auth provider parse layout in {auth_provider_source}')
+replace_once(auth_provider_source, '\tresp, errParse := provider.ParseAuth(ctx, req)\n', auth_provider_adapted_parse, 'normalizePluginStorageJSON(req.Provider, req.RawJSON)')
 
 replace_once(
     ROOT / 'internal/pluginhost/auth_provider.go',
@@ -5197,23 +4969,18 @@ replace_once(
     'helps.ParsePluginExecutorResponseUsage(pluginExecutorUsageFormat(prepared).String(), translatedPayload)',
 )
 
-plugin_collects_measurements = 'streamCtx, streamCollector = helps.WithPluginUsageMeasurementCollector(ctx)' in read(plugin_executor_adapter)
-plugin_stream_ctx = 'streamCtx' if plugin_collects_measurements else 'ctx'
 insert_before(
     plugin_executor_adapter,
-    f'\tchunks := a.observeAndTranslateExecutorStream({plugin_stream_ctx}, prepared,',
-    f'\t{plugin_stream_ctx} = pluginExecutorUsageContext({plugin_stream_ctx}, pluginResp.Headers)\n',
-    f'pluginExecutorUsageContext({plugin_stream_ctx}, pluginResp.Headers)\n\tchunks :=',
+    '\tchunks := a.observeAndTranslateExecutorStream(streamCtx, prepared,',
+    '\tstreamCtx = pluginExecutorUsageContext(streamCtx, pluginResp.Headers)\n',
+    'pluginExecutorUsageContext(streamCtx, pluginResp.Headers)\n\tchunks :=',
 )
 
-nil_stream_publish = '\t\t\treporter.EnsurePublished(ctx)'
-nil_stream_failure = '\t\t\treporter.PublishFailure(ctx, pluginExecutorEmptyStreamError{})'
-if plugin_collects_measurements:
-    nil_stream_publish = '''			if measurements := streamCollector.Finalize(); len(measurements) > 0 {
+nil_stream_publish = '''			if measurements := streamCollector.Finalize(); len(measurements) > 0 {
 				reporter.Publish(ctx, usage.Detail{Measurements: usage.MeasurementsPtr(measurements)})
 			}
-''' + nil_stream_publish
-    nil_stream_failure = '''			detail := usage.Detail{Measurements: usage.MeasurementsPtr(streamCollector.Finalize())}
+			reporter.EnsurePublished(ctx)'''
+nil_stream_failure = '''			detail := usage.Detail{Measurements: usage.MeasurementsPtr(streamCollector.Finalize())}
 			reporter.PublishFailureWithDetail(ctx, detail, pluginExecutorEmptyStreamError{})'''
 replace_once(
     plugin_executor_adapter,
@@ -5221,10 +4988,6 @@ replace_once(
     nil_stream_failure + '\n\t\t}\n\t\treturn out',
 )
 
-plugin_stream_legacy_state = '''\tvar streamUsage helps.StreamUsageBuffer
-\tvar streamErr error
-\tvar publishOnce sync.Once
-'''
 plugin_stream_delivery_state = '''\tvar (
 \t\tmu          sync.Mutex
 \t\tstreamUsage helps.StreamUsageBuffer
@@ -5233,97 +4996,44 @@ plugin_stream_delivery_state = '''\tvar (
 \t\tpublishOnce sync.Once
 \t)
 '''
-plugin_stream_layout_counts = (
-    read(plugin_executor_adapter).count(plugin_stream_legacy_state),
-    read(plugin_executor_adapter).count(plugin_stream_delivery_state),
+replace_once(
+    plugin_executor_adapter,
+    plugin_stream_delivery_state,
+    plugin_stream_delivery_state.replace(
+        '\t\tstreamErr   error\n',
+        '\t\tstreamErr   error\n\t\tsawPayload  bool\n',
+    ),
 )
-if plugin_stream_layout_counts == (1, 0):
-    plugin_stream_waits_for_delivery = False
-    replace_once(
-        plugin_executor_adapter,
-        plugin_stream_legacy_state,
-        '''\tvar streamUsage helps.StreamUsageBuffer
-\tvar streamErr error
-\tvar sawPayload bool
-\tvar publishOnce sync.Once
-''',
-        'var sawPayload bool',
-    )
-
-    replace_once(
-        plugin_executor_adapter,
-        '''\t\t\tif !streamUsage.Publish(ctx, reporter) {
-\t\t\t\treporter.EnsurePublished(ctx)
-\t\t\t}
-''',
-        '''\t\t\tif !sawPayload {
-\t\t\t\treporter.PublishFailure(ctx, pluginExecutorEmptyStreamError{})
-\t\t\t\treturn
-\t\t\t}
-\t\t\tif !streamUsage.Publish(ctx, reporter) {
-\t\t\t\treporter.EnsurePublished(ctx)
-\t\t\t}
-''',
-        'if !sawPayload {\n\t\t\t\treporter.PublishFailure(ctx, pluginExecutorEmptyStreamError{})',
-    )
-
-    replace_once(
-        plugin_executor_adapter,
-        '''\t\t\t\tif len(chunk.Payload) > 0 {
-\t\t\t\t\thelps.ObservePluginExecutorStreamTTFT(prepared.outputFormat.String(), reporter, chunk.Payload)
-''',
-        '''\t\t\t\tif len(chunk.Payload) > 0 {
-\t\t\t\t\tsawPayload = true
-\t\t\t\t\thelps.ObservePluginExecutorStreamTTFT(prepared.outputFormat.String(), reporter, chunk.Payload)
-''',
-        'sawPayload = true\n\t\t\t\t\thelps.ObservePluginExecutorStreamTTFT',
-    )
-elif plugin_stream_layout_counts == (0, 1):
-    plugin_stream_waits_for_delivery = True
-    replace_once(
-        plugin_executor_adapter,
-        plugin_stream_delivery_state,
-        plugin_stream_delivery_state.replace(
-            '\t\tstreamErr   error\n',
-            '\t\tstreamErr   error\n\t\tsawPayload  bool\n',
-        ),
-    )
-    # Preserve native delivery reconciliation and error precedence. Only an
-    # otherwise successful stream with no payload becomes a Pro empty-stream error.
-    replace_once(
-        plugin_executor_adapter,
-        '\t\t\tfinalErr := streamErr\n',
-        '\t\t\tfinalErr := streamErr\n\t\t\temptyStream := !sawPayload\n',
-    )
-    insert_before(
-        plugin_executor_adapter,
-        '\t\t\tif finalErr != nil {\n',
-        '\t\t\tif finalErr == nil && emptyStream {\n\t\t\t\tfinalErr = pluginExecutorEmptyStreamError{}\n\t\t\t}\n',
-        'finalErr = pluginExecutorEmptyStreamError{}',
-    )
-    replace_once(
-        plugin_executor_adapter,
-        '''\t\t\t\t\tmu.Lock()
+# Preserve native delivery reconciliation and error precedence. Only an
+# otherwise successful stream with no payload becomes a Pro empty-stream error.
+replace_once(
+    plugin_executor_adapter,
+    '\t\t\tfinalErr := streamErr\n',
+    '\t\t\tfinalErr := streamErr\n\t\t\temptyStream := !sawPayload\n',
+)
+insert_before(
+    plugin_executor_adapter,
+    '\t\t\tif finalErr != nil {\n',
+    '\t\t\tif finalErr == nil && emptyStream {\n\t\t\t\tfinalErr = pluginExecutorEmptyStreamError{}\n\t\t\t}\n',
+    'finalErr = pluginExecutorEmptyStreamError{}',
+)
+replace_once(
+    plugin_executor_adapter,
+    '''\t\t\t\t\tmu.Lock()
 \t\t\t\t\tlineBuffer = append(lineBuffer, chunk.Payload...)
 ''',
-        '''\t\t\t\t\tmu.Lock()
+    '''\t\t\t\t\tmu.Lock()
 \t\t\t\t\tsawPayload = true
 \t\t\t\t\tlineBuffer = append(lineBuffer, chunk.Payload...)
 ''',
-    )
-else:
-    raise SystemExit(
-        f'expected one known plugin stream layout in {plugin_executor_adapter}, '
-        f'found legacy={plugin_stream_layout_counts[0]}, delivery={plugin_stream_layout_counts[1]}'
-    )
+)
 
 queue_go_source('internal/pluginhost/gemini_cli_storage_compat.go')
 
 queue_go_source('internal/pluginhost/gemini_cli_storage_compat_test.go')
 
 queue_go_source('internal/pluginhost/plugin_executor_usage_test.go')
-if plugin_stream_waits_for_delivery:
-    queue_go_source('internal/pluginhost/plugin_executor_delivery_usage_test.go')
+queue_go_source('internal/pluginhost/plugin_executor_delivery_usage_test.go')
 
 queue_go_source('internal/client/codex/live/api_key_quota_relay_test.go')
 
@@ -5375,18 +5085,17 @@ replace_once(
 \traw, errMarshal := json.Marshal(metadata)
 ''',
 )
-if 'sdkAuth.ParseCredentialFieldPatch(req)' in read(auth_files_fields):
-    replace_once(
-        auth_files_fields,
-        '\t\tsdkAuth.SetCredentialDisabled(auth, disabled)\n',
-        '\t\tsdkAuth.SetCredentialDisabled(auth, disabled)\n\t\tclearRoutingProtectionOwnership(auth)\n',
-    )
-    # Only an explicit disabled edit supersedes routing protection, even when
-    # the operator sets the same value. Leave field parsing and updates to SDK.
-    replace_once(
-        auth_files_fields,
-        '\t\tpatch.Apply(current)\n',
-        '''\t\tpatch.Apply(current)
+replace_once(
+    auth_files_fields,
+    '\t\tsdkAuth.SetCredentialDisabled(auth, disabled)\n',
+    '\t\tsdkAuth.SetCredentialDisabled(auth, disabled)\n\t\tclearRoutingProtectionOwnership(auth)\n',
+)
+# Only an explicit disabled edit supersedes routing protection, even when
+# the operator sets the same value. Leave field parsing and updates to SDK.
+replace_once(
+    auth_files_fields,
+    '\t\tpatch.Apply(current)\n',
+    '''\t\tpatch.Apply(current)
 \t\tfor field := range req {
 \t\t\troot, _, _ := strings.Cut(field, ".")
 \t\t\tif coreauth.CanonicalCredentialMetadataKey(strings.TrimSpace(root)) == "disabled" {
@@ -5395,18 +5104,7 @@ if 'sdkAuth.ParseCredentialFieldPatch(req)' in read(auth_files_fields):
 \t\t\t}
 \t\t}
 ''',
-    )
-else:
-    replace_once(
-        auth_files_fields,
-        '\tauth.Metadata["disabled"] = disabled\n}',
-        '\tauth.Metadata["disabled"] = disabled\n\tclearRoutingProtectionOwnership(auth)\n}',
-    )
-    replace_once(
-        auth_files_fields,
-        '\tdisabled, ok := authFileBoolValue(auth.Metadata["disabled"])\n',
-        '\tdisabled, ok := authFileBoolValue(auth.Metadata["disabled"])\n\tclearRoutingProtectionOwnership(auth)\n',
-    )
+)
 
 replace_once(
     api_tools,
@@ -5504,7 +5202,7 @@ func TestRequestScopedExecutorAuthKeepsCredentialWhenRequestProxyIsEmpty(t *test
 }}
 ''',
 )
-# Keep upstream client setup, including v8.1.36's account-track redirect policy.
+# Preserve the SDK account-track redirect policy and the request proxy.
 api_client_start = '\thttpClient := &http.Client{\n\t\tTimeout: defaultAPICallTimeout,\n\t}\n'
 api_client_end = '\thttpClient.Transport = h.apiCallTransport(__API_CALL_TRANSPORT_ARGS__)\n'.replace(
     '__API_CALL_TRANSPORT_ARGS__', api_call_transport_args,
@@ -5515,14 +5213,7 @@ sdk_redirect = """\tif isV8 && auth != nil && strings.EqualFold(strings.TrimSpac
 \t\thttpClient.CheckRedirect = antigravityhttp.AccountTrackRedirectPolicy(httpClient.CheckRedirect)
 \t}
 """
-legacy_redirect = r'\tif autoInjectedAccountTrack \{\n(?:\t\t[^\n]*\n)+\t\}\n'
-api_client_blocks = re.findall(
-    re.escape(api_client_start) + f'(?:{legacy_redirect}|{re.escape(sdk_redirect)})?' + re.escape(api_client_end),
-    read(api_tools),
-)
-if len(api_client_blocks) != 1:
-    raise SystemExit(f'expected one API call client setup in {api_tools}, found {len(api_client_blocks)}')
-api_client_block = api_client_blocks[0]
+api_client_block = api_client_start + sdk_redirect + api_client_end
 replace_once(
     api_tools,
     api_client_block + '\n\tresp, errDo := httpClient.Do(req)\n',
@@ -5586,7 +5277,11 @@ replace_once(
 					}
 				}
 				if strings.EqualFold(strings.TrimSpace(typeValue), "codex") {
-					if claims := extractCodexIDTokenClaimsFromRaw(ojson.GetBytes(data, "id_token").String()); claims != nil {
+					auth := &coreauth.Auth{
+						Provider: typeValue,
+						Metadata: map[string]any{"id_token": ojson.GetBytes(data, "id_token").String()},
+					}
+					if claims := extractCodexIDTokenClaims(auth); claims != nil {
 						fileData["id_token"] = claims
 					}
 				}
@@ -5604,25 +5299,6 @@ replace_once(
 				}
 ''',
     'if lastErrorRaw := ojson.GetBytes(data, "last_error"); lastErrorRaw.IsObject()',
-)
-replace_go_function(
-    auth_files,
-    'func extractCodexIDTokenClaims(auth *coreauth.Auth) gin.H',
-    '''func extractCodexIDTokenClaims(auth *coreauth.Auth) gin.H {
-	if auth == nil || auth.Metadata == nil {
-		return nil
-	}
-	if !strings.EqualFold(strings.TrimSpace(auth.Provider), "codex") {
-		return nil
-	}
-	idTokenRaw, ok := auth.Metadata["id_token"].(string)
-	if !ok {
-		return nil
-	}
-	return extractCodexIDTokenClaimsFromRaw(idTokenRaw)
-}
-''',
-    'return extractCodexIDTokenClaimsFromRaw(idTokenRaw)',
 )
 
 patch_dir = Path(__file__).resolve().parent
@@ -6086,21 +5762,13 @@ replace_once(
 )
 # Observe the complete final wire body: the HTTP fallback reads only a bounded
 # prefix and cannot find a model placed after a large conversation input.
-for relative_path, expected_count, response_ready in (
-    ('internal/runtime/executor/codex_executor_execute.go', 2, 'nil'),
-    ('internal/runtime/executor/codex_executor_stream.go', 1, 'responseReady'),
+for relative_path, expected_count, client, response_ready in (
+    ('internal/runtime/executor/codex_executor_execute.go', 2, 'httpClient', 'nil'),
+    ('internal/runtime/executor/codex_executor_stream.go', 1, 'helps.StreamRequestClient{Client: httpClient}', 'responseReady'),
 ):
-    target = ROOT / relative_path
-    client = 'httpClient'
-    stream_client = 'helps.StreamRequestClient{Client: httpClient}'
-    uses_doc = 'doCodexRequestWithDoc(' in read(target)
-    request_fn = 'doCodexRequestWithDoc' if uses_doc else 'doCodexRequest'
-    body = 'doc' if uses_doc else 'upstreamBody'
-    observe = 'reporter.ObserveUpstreamRequestModelDoc(doc)' if uses_doc else 'reporter.ObserveUpstreamRequestModel(upstreamBody)'
-    if response_ready == 'responseReady' and f'{request_fn}({stream_client},' in read(target):
-        client = stream_client
-    request_call = f'\thttpResp, err := {request_fn}({client}, httpReq, {body}, prepareHeaders, {response_ready})'
-    replace_all_exact(target, request_call, f'\t{observe}\n' + request_call, expected_count)
+    request_call = f'\thttpResp, err := doCodexRequestWithDoc({client}, httpReq, doc, prepareHeaders, {response_ready})'
+    replace_all_exact(ROOT / relative_path, request_call,
+                      '\treporter.ObserveUpstreamRequestModelDoc(doc)\n' + request_call, expected_count)
 # Compact returns a JSON response object rather than Codex SSE events.
 codex_execute = ROOT / 'internal/runtime/executor/codex_executor_execute.go'
 replace_once(
@@ -6206,22 +5874,14 @@ replace_once(
     '\tmodelObserver := helps.NewStreamResponseModelObserver(reporter)\n\tobservedIn := make(chan pluginapi.ExecutorStreamChunk)\n',
     'modelObserver := helps.NewStreamResponseModelObserver(reporter)',
 )
-if plugin_stream_waits_for_delivery:
-    # The observer has no internal lock. Share the native usage lock, and flush
-    # it for both immediate upstream failures and delivery-aware final outcomes.
-    replace_all_exact(
-        plugin_adapter,
-        '\t\tpublishOnce.Do(func() {\n\t\t\tmu.Lock()\n',
-        '\t\tpublishOnce.Do(func() {\n\t\t\tmu.Lock()\n\t\t\tmodelObserver.Finish()\n',
-        expected_count=2,
-    )
-else:
-    replace_once(
-        plugin_adapter,
-        '\t\tpublishOnce.Do(func() {',
-        '\t\tpublishOnce.Do(func() {\n\t\t\tmodelObserver.Finish()',
-        'modelObserver.Finish()',
-    )
+# The observer has no internal lock. Share the native usage lock, and flush
+# it for both immediate upstream failures and delivery-aware final outcomes.
+replace_all_exact(
+    plugin_adapter,
+    '\t\tpublishOnce.Do(func() {\n\t\t\tmu.Lock()\n',
+    '\t\tpublishOnce.Do(func() {\n\t\t\tmu.Lock()\n\t\t\tmodelObserver.Finish()\n',
+    expected_count=2,
+)
 replace_once(
     plugin_adapter,
     '\t\t\t\t\tsawPayload = true',
@@ -6846,22 +6506,10 @@ native_mark_result_layout = '''func (m *Manager) MarkResult(ctx context.Context,
 // this result marked the credential as InferenceVerified.
 func (m *Manager) markResult(ctx context.Context, result Result) bool {
 '''
-legacy_mark_result_layout = '''// MarkResult records an execution result and notifies hooks.
-func (m *Manager) MarkResult(ctx context.Context, result Result) {
-\tif result.AuthID == "" {
-'''
-auth_conductor_text = read(auth_conductor)
-if auth_conductor_text.count(native_mark_result_layout) == 1:
-    mark_result_reject = 'return false'
-elif (auth_conductor_text.count(legacy_mark_result_layout) == 1
-      and 'func (m *Manager) markResult(' not in auth_conductor_text):
-    mark_result_reject = 'return'
-else:
+if read(auth_conductor).count(native_mark_result_layout) != 1:
     raise SystemExit(f'unsupported MarkResult layout in {auth_conductor}')
 # Capture the pin before either snapshot replay or normal policy dispatch.
-result_policy_anchor = '\tif m != nil {\n\t\tif policy := m.ResultPolicy(); policy != nil {\n'
-if 'streamResultSnapshotKey{}' in auth_conductor_text:
-    result_policy_anchor = '\tsnapshot, _ := ctx.Value(streamResultSnapshotKey{}).(*streamResultSnapshot)\n'
+result_policy_anchor = '\tsnapshot, _ := ctx.Value(streamResultSnapshotKey{}).(*streamResultSnapshot)\n'
 replace_once(
     auth_conductor,
     result_policy_anchor,
@@ -6872,23 +6520,13 @@ replace_once(
 replace_once(
     auth_conductor,
     '\tmodelKey := canonicalModelKey(result.Model)\n',
-    '\tif !pinnedBinding.matches(result) {\n\t\t' + mark_result_reject + '\n\t}\n'
+    '\tif !pinnedBinding.matches(result) {\n\t\treturn false\n\t}\n'
     '\tmodelKey := canonicalModelKey(result.Model)\n',
     'if !pinnedBinding.matches(result)',
 )
 # Keep upstream stale-result bookkeeping intact. The pin is checked while the
 # credential mutation gate and m.mu protect the original identity/restrictions.
-# v8.1.9 excludes alternate/downscoped tokens and terminal OAuth failures from
-# access-token rejection. Newer releases delegate the same decision to a helper.
-token_rejection_layouts = (
-    '\trejectsToken := rejectsAccessToken(result)\n',
-    '\trejectsToken := !result.Success && (result.Error == nil || result.Error.Code != ErrorCodeForceCooldown) && !shouldSkipCredentialCooldown(result.Error) && (statusCodeFromResult(result.Error) == http.StatusUnauthorized || isUnauthorizedError(result.Error))\n',
-    '\trejectsToken := !result.Success && (result.Error == nil || (result.Error.Code != ErrorCodeForceCooldown && result.Error.Code != ErrorCodeAlternateTokenUnauthorized && result.Error.Code != ErrorCodeTerminalUnauthorized && result.Error.Code != antigravityTerminalOAuthGrantCode)) && !shouldSkipCredentialCooldown(result.Error) && (statusCodeFromResult(result.Error) == http.StatusUnauthorized || isUnauthorizedError(result.Error))\n',
-)
-auth_conductor_text = read(auth_conductor)
-if sum(auth_conductor_text.count(layout) for layout in token_rejection_layouts) != 1:
-    raise SystemExit(f'unsupported result token-rejection layout in {auth_conductor}')
-token_rejection_layout = next(layout for layout in token_rejection_layouts if layout in auth_conductor_text)
+token_rejection_layout = '\trejectsToken := rejectsAccessToken(result)\n'
 pinned_mutation_anchor = token_rejection_layout + '''
 \treleaseMutation := m.lockAuthMutation(result.AuthID)
 \tdefer releaseMutation()
@@ -6899,7 +6537,7 @@ replace_once(
     pinned_mutation_anchor,
     pinned_mutation_anchor + '''\tif !pinnedResultIdentityMatches(result, m.auths[result.AuthID]) {
 \t\tm.mu.Unlock()
-\t\t''' + mark_result_reject + '''
+\t\treturn false
 \t}
 ''',
     'pinnedResultIdentityMatches(result, m.auths[result.AuthID])',
@@ -6910,14 +6548,13 @@ replace_once(
     '\t\tauthSnapshot = auth.Clone()\n\t\tmarkPinnedResultCommitted(pinnedCommit, result)\n\t\tif trackCooldownState {\n',
     'markPinnedResultCommitted(pinnedCommit, result)',
 )
-if 'effect := applyCredentialResult(' in read(auth_conductor):
-    # The shared SDK transition also runs outside Manager. Keep explicit
-    # recovery inside the locked path, after checking the resolved model.
-    result_transition = '\t\teffect := applyCredentialResult(ctx, auth, result, modelKey, now, responseHeaders, policy, rejectsToken, m.currentExecutionSeq)\n'
-    replace_once(
-        auth_conductor,
-        result_transition,
-        '''\t\tif pinnedBinding.present {
+# The shared SDK transition also runs outside Manager. Keep explicit
+# recovery inside the locked path, after checking the resolved model.
+result_transition = '\t\teffect := applyCredentialResult(ctx, auth, result, modelKey, now, responseHeaders, policy, rejectsToken, m.currentExecutionSeq)\n'
+replace_once(
+    auth_conductor,
+    result_transition,
+    '''\t\tif pinnedBinding.present {
 \t\t\tfeedback := result
 \t\t\tfeedback.Model = modelKey
 \t\t\tif policy.FeedbackStale(auth, feedback, nil) {
@@ -6928,29 +6565,7 @@ if 'effect := applyCredentialResult(' in read(auth_conductor):
 \t\t\t}
 \t\t}
 ''' + result_transition,
-    )
-elif '\t\twasTerminalUnauthorized := hasUnauthorizedAuthFailure(auth)\n' in read(auth_conductor):
-    replace_once(
-        auth_conductor,
-        '\t\twasTerminalUnauthorized := hasUnauthorizedAuthFailure(auth)\n',
-        '''\t\tif result.Success {
-\t\t\tif _, pinned := result.Options.Metadata[pinnedResultIdentityKey]; pinned {
-\t\t\t\t// Identity and restriction snapshot were verified under m.mu above.
-\t\t\t\t// Only explicit recovery may clear terminal 401 state.
-\t\t\t\tauth.LastError = nil
-\t\t\t\tclearAuthStateOnSuccess(auth, now)
-\t\t\t}
-\t\t}
-\t\twasTerminalUnauthorized := hasUnauthorizedAuthFailure(auth)
-''',
-    )
-else:
-    replace_once(
-        auth_conductor,
-        '\t\tif result.Success {\n\t\t\tif auth.Quota.Reason == "credential_quota"',
-        '\t\tif result.Success {\n\t\t\tif _, pinned := result.Options.Metadata[pinnedResultIdentityKey]; pinned {\n\t\t\t\tclearAuthStateOnSuccess(auth, now)\n\t\t\t}\n\t\t\tif auth.Quota.Reason == "credential_quota"',
-        'if _, pinned := result.Options.Metadata[pinnedResultIdentityKey]; pinned',
-    )
+)
 replace_once(
     auth_conductor,
     '''\tvar authSnapshot *Auth
@@ -6977,8 +6592,6 @@ replace_once(
 # markResult computes cooldown changes while holding them.
 result_unlock = '\tm.mu.Unlock()\n\treleaseMutation()\n'
 result_next = '\tif authSnapshot != nil && !result.stateOnly && result.Success {\n'
-if result_unlock + result_next not in read(auth_conductor):
-    result_next = '\tif m.scheduler != nil && authSnapshot != nil {\n'
 replace_once(
     auth_conductor,
     result_unlock + result_next,
@@ -6986,14 +6599,10 @@ replace_once(
     'queueAuthRuntimeStats(authSnapshot, authStatsObservedAt)',
 )
 # Preserve upstream's credential-wide refresh after an unauthorized response.
-# Older releases pass CredentialScope directly; v8.0.34 also includes refreshes.
-result_credential_scope = 'result.CredentialScope'
-if '\t\tm.scheduler.upsertAuthResult(authSnapshot, targetModels, credentialScopedResult)\n' in read(auth_conductor):
-    result_credential_scope = 'credentialScopedResult'
 replace_once(
     auth_conductor,
-    f'\t\tm.scheduler.upsertAuthResult(authSnapshot, targetModels, {result_credential_scope})\n',
-    f'\t\tm.scheduler.upsertAuthResult(m.applyAccountPolicy(authSnapshot), targetModels, {result_credential_scope})\n',
+    '\t\tm.scheduler.upsertAuthResult(authSnapshot, targetModels, credentialScopedResult)\n',
+    '\t\tm.scheduler.upsertAuthResult(m.applyAccountPolicy(authSnapshot), targetModels, credentialScopedResult)\n',
     'm.scheduler.upsertAuthResult(m.applyAccountPolicy(authSnapshot),',
 )
 replace_once(
@@ -7044,30 +6653,29 @@ auth_conductor = ROOT / 'sdk/cliproxy/auth/conductor_selection.go'
 # v8.1.40 explicitly bypasses pool cooldown for request-scoped 429s.
 # Use the native empty deadline so Pro's generic RetryAfter fallback cannot
 # revive a per-credential hint. Mid-stream errors bypass reconciliation.
-if 'func (m *Manager) reconcilePoolCooldownTerminalErrorAt(' in read(auth_conductor):
-    replace_once(
-        auth_conductor,
-        '''		if shouldSkipCredentialCooldown(res.Error) {
+replace_once(
+    auth_conductor,
+    '''		if shouldSkipCredentialCooldown(res.Error) {
 			return err
 		}
 ''',
-        '''		if shouldSkipCredentialCooldown(res.Error) {
+    '''		if shouldSkipCredentialCooldown(res.Error) {
 			if IsRequestScopedFeedback(res.Error) {
 				return &poolRetryAfterError{cause: err}
 			}
 			return err
 		}
 ''',
-    )
-    reconcile_stream = '\t\t\t\t\tchunk.Err = m.ReconcilePoolCooldownTerminalError(ctx, poolProviders, poolModel, opts, active.ID, chunk.Err)\n'
-    replace_once(
-        auth_conductor_stream,
-        reconcile_stream + '\t\t\t\t}\n',
-        reconcile_stream + '''				} else if !m.HomeEnabled() && IsRequestScopedFeedback(result.Error) && statusCodeFromError(chunk.Err) == http.StatusTooManyRequests {
+)
+reconcile_stream = '\t\t\t\t\tchunk.Err = m.ReconcilePoolCooldownTerminalError(ctx, poolProviders, poolModel, opts, active.ID, chunk.Err)\n'
+replace_once(
+    auth_conductor_stream,
+    reconcile_stream + '\t\t\t\t}\n',
+    reconcile_stream + '''				} else if !m.HomeEnabled() && IsRequestScopedFeedback(result.Error) && statusCodeFromError(chunk.Err) == http.StatusTooManyRequests {
 					chunk.Err = &poolRetryAfterError{cause: chunk.Err}
 				}
 ''',
-    )
+)
 replace_once(
     auth_conductor,
     '''func (m *Manager) snapshotAuths() []*Auth {
@@ -7091,21 +6699,18 @@ replace_once(
 }''',
     'out = append(out, resolveAccountPolicy(a, resolver))',
 )
-# Preserve the scheduler structural epoch introduced by upstream v7.3.10.
-scheduler_epoch_update = (
-    '\tm.structuralEpoch.Add(1)\n'
-    if '\tm.structuralEpoch.Add(1)\n' in read(auth_conductor) else ''
-)
 replace_once(
     auth_conductor,
     '''	snapshot := auth.Clone()
 	m.mu.RUnlock()
-''' + scheduler_epoch_update + '''	m.scheduler.upsertAuth(snapshot)
+	m.structuralEpoch.Add(1)
+	m.scheduler.upsertAuth(snapshot)
 ''',
     '''	resolver := m.accountPolicyResolver
 	snapshot := resolveAccountPolicy(auth, resolver)
 	m.mu.RUnlock()
-''' + scheduler_epoch_update + '''	m.scheduler.upsertAuth(snapshot)
+	m.structuralEpoch.Add(1)
+	m.scheduler.upsertAuth(snapshot)
 ''',
     'snapshot := resolveAccountPolicy(auth, resolver)',
 )
@@ -7122,44 +6727,37 @@ replace_once(
 )
 # v8.0.63 reconciles aliases while holding m.mu. Keep those atomic scheduler
 # updates in place, applying policy only to their execution snapshots.
-native_alias_reconciliation = 'type reconciledAuthItem struct {' in read(auth_conductor)
-if native_alias_reconciliation:
-    replace_once(
-        auth_conductor,
-        '\t\t\tm.scheduler.upsertAuth(snapshot.Clone())\n',
-        '\t\t\tm.scheduler.upsertAuth(resolveAccountPolicy(snapshot, m.accountPolicyResolver))\n',
-    )
-    replace_once(
-        auth_conductor,
-        '\t\t\t\t\t\tm.scheduler.upsertAuth(current.Clone())\n',
-        '\t\t\t\t\t\tm.scheduler.upsertAuth(resolveAccountPolicy(current, m.accountPolicyResolver))\n',
-    )
-auth_conductor_text = read(auth_conductor)
+replace_once(
+    auth_conductor,
+    '\t\t\tm.scheduler.upsertAuth(snapshot.Clone())\n',
+    '\t\t\tm.scheduler.upsertAuth(resolveAccountPolicy(snapshot, m.accountPolicyResolver))\n',
+)
+replace_once(
+    auth_conductor,
+    '\t\t\t\t\t\tm.scheduler.upsertAuth(current.Clone())\n',
+    '\t\t\t\t\t\tm.scheduler.upsertAuth(resolveAccountPolicy(current, m.accountPolicyResolver))\n',
+)
 candidate_append = '\t\tcandidates = append(candidates, candidate)\n'
 policy_candidate_append = '\t\tcandidates = append(candidates, resolveAccountPolicy(candidate, m.accountPolicyResolver))\n'
-if policy_candidate_append not in auth_conductor_text:
-    if auth_conductor_text.count(candidate_append) < 2:
-        raise SystemExit(f'expected at least two legacy candidate appends in {auth_conductor}')
-    write(auth_conductor, auth_conductor_text.replace(candidate_append, policy_candidate_append))
+replace_all_exact(auth_conductor, candidate_append, policy_candidate_append, expected_count=3)
 
 auth_conductor = ROOT / 'sdk/cliproxy/auth/conductor_refresh.go'
 # v8.0.53 keeps a usable access token until expiry after its refresh grant was
 # rejected. Preserve its guarded mutation and reschedule/unschedule decisions,
 # but refresh the policy-aware scheduler only after releasing m.mu.
-if '\t\tif !accessTokenRejected && auth.HasValidAccessToken(checkNow) {\n\t\t\tshouldReschedule := false\n' in read(auth_conductor):
-    replace_once(
-        auth_conductor,
-        '''\t\tif !accessTokenRejected && auth.HasValidAccessToken(checkNow) {
+replace_once(
+    auth_conductor,
+    '''\t\tif !accessTokenRejected && auth.HasValidAccessToken(checkNow) {
 \t\t\tshouldReschedule := false
 ''',
-        '''\t\tif !accessTokenRejected && auth.HasValidAccessToken(checkNow) {
+    '''\t\tif !accessTokenRejected && auth.HasValidAccessToken(checkNow) {
 \t\t\tshouldReschedule := false
 \t\t\tshouldRefreshScheduler := false
 ''',
-    )
-    replace_once(
-        auth_conductor,
-        '''\t\t\t\tm.auths[id] = current
+)
+replace_once(
+    auth_conductor,
+    '''\t\t\t\tm.auths[id] = current
 \t\t\t\tif m.scheduler != nil {
 \t\t\t\t\tm.scheduler.upsertAuth(current.Clone())
 \t\t\t\t}
@@ -7167,7 +6765,7 @@ if '\t\tif !accessTokenRejected && auth.HasValidAccessToken(checkNow) {\n\t\t\ts
 \t\t\tm.mu.Unlock()
 \t\t\tif shouldReschedule {
 ''',
-        '''\t\t\t\tm.auths[id] = current
+    '''\t\t\t\tm.auths[id] = current
 \t\t\t\tshouldRefreshScheduler = true
 \t\t\t}
 \t\t\tm.mu.Unlock()
@@ -7176,20 +6774,17 @@ if '\t\tif !accessTokenRejected && auth.HasValidAccessToken(checkNow) {\n\t\t\ts
 \t\t\t}
 \t\t\tif shouldReschedule {
 ''',
-    )
+)
 # Keep upstream refresh notifications and retry decisions. Resolve the same
 # scheduler view used by RefreshSchedulerEntry while the auth is stable.
-deferred_scheduler_updates = 0
-if 'var schedulerSnapshot *Auth' in read(auth_conductor):
-    # The SDK refresh decision consolidates three deferred publications into one.
-    deferred_scheduler_updates = 1 if 'decision = ApplyCredentialRefreshFailure(' in read(auth_conductor) else 3
-    replace_all_exact(
-        auth_conductor,
-        'schedulerSnapshot = current.Clone()',
-        'schedulerSnapshot = resolveAccountPolicy(current, m.accountPolicyResolver)',
-        deferred_scheduler_updates,
-    )
-inline_scheduler_updates = 3 if deferred_scheduler_updates else 5
+deferred_scheduler_updates = 1
+inline_scheduler_updates = 3
+replace_all_exact(
+    auth_conductor,
+    'schedulerSnapshot = current.Clone()',
+    'schedulerSnapshot = resolveAccountPolicy(current, m.accountPolicyResolver)',
+    deferred_scheduler_updates,
+)
 replace_all_exact(
     auth_conductor,
     'm.scheduler.upsertAuth(current.Clone())',
@@ -7378,23 +6973,10 @@ replace_once(
     'mixedRestored:       make(map[string]bool),',
 )
 auth_scheduler_text = read(auth_scheduler)
-auth_scheduler_legacy_refresh = '''\ts.mixedCursors = make(map[string]int)
-\ts.mixedWeightedStates = make(map[string]*smoothWeightedState)
-\tnow := time.Now()'''
 auth_scheduler_native_refresh = '''\ts.mixedCursors = make(map[string]int, len(existingMixedCursors))
 \ts.mixedWeightedStates = make(map[string]*smoothWeightedState)
 \tnow := time.Now()'''
-if auth_scheduler_legacy_refresh in auth_scheduler_text:
-    replace_once(
-        auth_scheduler,
-        auth_scheduler_legacy_refresh,
-        '''\ts.mixedCursors = make(map[string]int)
-\ts.mixedWeightedStates = make(map[string]*smoothWeightedState)
-\ts.mixedRestored = make(map[string]bool)
-\tnow := time.Now()''',
-        's.mixedWeightedStates = make(map[string]*smoothWeightedState)\n\ts.mixedRestored = make(map[string]bool)\n\tnow := time.Now()',
-    )
-elif auth_scheduler_text.count(auth_scheduler_native_refresh) != 1:
+if auth_scheduler_text.count(auth_scheduler_native_refresh) != 1:
     raise SystemExit('expected native scheduler refresh initialization in scheduler.go')
 replace_once(
     auth_scheduler,
@@ -7466,24 +7048,15 @@ replace_once(
     '\t\tv.lastPicked = entry.auth.ID\n\t\tv.persistSelection(entry)\n',
     'v.persistSelection(entry)',
 )
-if 'index, next := PickProviderSlot(' in auth_scheduler_text:
-    # Upstream owns traversal and computes the next cursor after a successful pick.
-    replace_once(
-        auth_scheduler,
-        '\tindex, next := PickProviderSlot(weights, s.mixedCursors[cursorKey], func(i int) bool {\n',
-        '\tstartSlot, persistedCursorKey := s.restoreMixedCursor(cursorKey, bestPriority, s.mixedCursors[cursorKey], candidateShards, weights)\n'
-        '\tindex, next := PickProviderSlot(weights, startSlot, func(i int) bool {\n',
-        'index, next := PickProviderSlot(weights, startSlot,',
-    )
-    mixed_success = '\t\ts.mixedCursors[cursorKey] = next\n\t\treturn picked, normalized[index], nil\n'
-else:
-    replace_once(
-        auth_scheduler,
-        '\tstartSlot := s.mixedCursors[cursorKey] % totalWeight\n',
-        '\tstartSlot, persistedCursorKey := s.restoreMixedCursor(cursorKey, bestPriority, s.mixedCursors[cursorKey] % totalWeight, candidateShards, weights)\n',
-        'startSlot, persistedCursorKey := s.restoreMixedCursor(',
-    )
-    mixed_success = '\t\ts.mixedCursors[cursorKey] = slot + 1\n\t\treturn picked, providerKey, nil\n'
+# Upstream owns traversal and computes the next cursor after a successful pick.
+replace_once(
+    auth_scheduler,
+    '\tindex, next := PickProviderSlot(weights, s.mixedCursors[cursorKey], func(i int) bool {\n',
+    '\tstartSlot, persistedCursorKey := s.restoreMixedCursor(cursorKey, bestPriority, s.mixedCursors[cursorKey], candidateShards, weights)\n'
+    '\tindex, next := PickProviderSlot(weights, startSlot, func(i int) bool {\n',
+    'index, next := PickProviderSlot(weights, startSlot,',
+)
+mixed_success = '\t\ts.mixedCursors[cursorKey] = next\n\t\treturn picked, normalized[index], nil\n'
 replace_once(
     auth_scheduler,
     mixed_success,
@@ -7494,7 +7067,7 @@ replace_once(
 # Account policy fields are execution-only overlays. Every Manager-driven
 # full scheduler refresh uses RefreshSchedulerEntry, except locked native alias
 # reconciliation and refresh transitions, which explicitly resolve the same
-# policy. Count the native refresh sites for each supported layout.
+# policy. Check all refresh sites against the current SDK.
 # Result updates retain upstream model scope and stale-generation handling,
 # applying the cached account policy to an execution-only snapshot.
 auth_package = ROOT / 'sdk/cliproxy/auth'
@@ -7509,7 +7082,7 @@ direct_scheduler_upserts = {
     if read(path).count('m.scheduler.upsertAuth(') > 0
 }
 expected_direct_scheduler_upserts = {
-    'sdk/cliproxy/auth/conductor_selection.go': 3 if native_alias_reconciliation else 1,
+    'sdk/cliproxy/auth/conductor_selection.go': 3,
     'sdk/cliproxy/auth/conductor_refresh.go': inline_scheduler_updates + deferred_scheduler_updates,
 }
 if direct_scheduler_upserts != expected_direct_scheduler_upserts:
@@ -7588,29 +7161,13 @@ replace_once(
 	}
 	if existing.RegistrationEpoch > m.authEpochs[auth.ID] {''',
 )
-# v8.1.8 moved updates into a helper with its own native nil/stale-snapshot
-# handling. Keep that control flow and apply the persisted-input CAS at its
-# Update call; the older inline layout retains its original early nil return.
+# Preserve native nil and stale-snapshot handling around the persisted-input CAS.
 service_auth = ROOT / 'sdk/cliproxy/service_auth.go'
-service_auth_text = read(service_auth)
-if service_auth_text.count('func (s *Service) updateCoreAuthForModelRegistration(ctx context.Context, existing, auth *coreauth.Auth) *coreauth.Auth {\n') == 1:
-    watcher_update_indent = '\t'
-    replace_once(
-        service_auth,
-        '\tupdated, errUpdate := s.coreManager.Update(ctx, auth)\n',
-        '\tupdated, errUpdate := s.coreManager.UpdateFromSnapshot(ctx, existing, auth)\n',
-    )
-elif service_auth_text.count('\t\tupdated, err = s.coreManager.Update(ctx, auth)\n') == 1:
-    watcher_update_indent = '\t\t'
-    replace_once(
-        service_auth,
-        '\t\tupdated, err = s.coreManager.Update(ctx, auth)\n',
-        '''\t\tupdated, err = s.coreManager.UpdateFromSnapshot(ctx, existing, auth)
-\t\tif err == nil && updated == nil { return nil }
-''',
-    )
-else:
-    raise SystemExit(f'unsupported watcher auth update layout in {service_auth}')
+replace_once(
+    service_auth,
+    '\tupdated, errUpdate := s.coreManager.Update(ctx, auth)\n',
+    '\tupdated, errUpdate := s.coreManager.UpdateFromSnapshot(ctx, existing, auth)\n',
+)
 
 
 insert_before(
@@ -7629,7 +7186,7 @@ func snapshotAuthInputsEqual(a, b *Auth) bool {
     'func snapshotAuthInputsEqual(',
 )
 
-watcher_created_at = watcher_update_indent + 'auth.CreatedAt = existing.CreatedAt\n'
+watcher_created_at = '\tauth.CreatedAt = existing.CreatedAt\n'
 replace_once(
     service_auth,
     watcher_created_at,
@@ -7675,12 +7232,12 @@ func (s *Service) filterOAuthCatalogs(ctx context.Context, cfg *config.Config, a
 )
 replace_once(
     ROOT / 'sdk/cliproxy/service_models.go',
-    f'\tmodels = {exclude_models}(models, excluded)\n\tmodels = applyOAuthModelAliasForAuth',
-    f'\tmodels, staticModels = s.filterOAuthCatalogs(ctx, cfg, a, {exclude_models}(models, excluded), {exclude_models}(staticModels, excluded))\n\tmodels = applyOAuthModelAliasForAuth',
+    '\tmodels = publication.ApplyExcludedModels(models, excluded)\n\tmodels = applyOAuthModelAliasForAuth',
+    '\tmodels, staticModels = s.filterOAuthCatalogs(ctx, cfg, a, publication.ApplyExcludedModels(models, excluded), publication.ApplyExcludedModels(staticModels, excluded))\n\tmodels = applyOAuthModelAliasForAuth',
 )
 replace_once(
     ROOT / 'sdk/cliproxy/service_models.go',
-    f'\tmodels = appendDistinctModels(models, {exclude_models}(staticModels, excluded))',
+    '\tmodels = appendDistinctModels(models, publication.ApplyExcludedModels(staticModels, excluded))',
     '\tmodels = appendDistinctModels(models, staticModels)',
 )
 replace_all_exact(
@@ -7723,18 +7280,14 @@ native_credits_hint_clear = '''func ClearAntigravityCreditsUnavailableHintForAut
 \tif err != nil || !ok || !hint.Known || hint.Available {
 \t\treturn false
 \t}
-\tif clearFresh || !IsAntigravityCreditsHintFresh(hint, time.Now()) {
+\tif clearFresh || !IsAntigravityCreditsHintFresh(hint, antigravityCreditsNow()) {
 \t\treturn setAntigravityCreditsHint(auth.ID, AntigravityCreditsHint{}, scope)
 \t}
 \treturn false
 }
 '''
-native_hint_layouts = (
-    native_credits_hint_clear,
-    native_credits_hint_clear.replace('time.Now()', 'antigravityCreditsNow()'),
-)
 credits_hint_source = read(ROOT / 'sdk/cliproxy/auth/antigravity_credits.go')
-if sum(credits_hint_source.count(layout) for layout in native_hint_layouts) != 1:
+if credits_hint_source.count(native_credits_hint_clear) != 1:
     raise SystemExit('unsupported native credits hint recovery layout')
 
 # Upstream 8.1.4 can emit the initial tenant server_list before the
@@ -7985,7 +7538,6 @@ format_go_writes([
     'internal/runtime/executor/xai_quota_observer.go',
     'internal/runtime/executor/xai_websockets_executor.go',
     'internal/translator/codex/openai/chat-completions/codex_fast_service_tier_test.go',
-    'internal/translator/codex/openai/responses/codex_fast_service_tier_test.go',
     'sdk/auth/codex_device.go',
     'sdk/auth/filestore.go',
 	'sdk/auth/filestore_identity.go',

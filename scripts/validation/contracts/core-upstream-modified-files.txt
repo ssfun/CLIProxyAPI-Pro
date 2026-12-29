@@ -1,4 +1,4 @@
-# Reviewed against Core v8.1.25 (4481f79016da72643d06e06989b570cef92de95e).
+# Reviewed against Core v8.1.40 (d7cf8b619c3f817540e4b9ec5761bf1eec1cf7b2).
 cmd/server/main.go
 config.example.yaml
 go.mod
@@ -28,7 +28,6 @@ internal/config/config_defaults.go
 internal/managementasset/updater.go
 internal/pluginhost/adapters_executors.go
 internal/pluginhost/auth_provider.go
-internal/pluginhost/host_model_stream_callbacks.go
 internal/pluginhost/http_bridge.go
 internal/pluginhost/snapshot.go
 internal/pluginhost/wire_v2_gen.go

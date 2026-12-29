@@ -1,8 +1,9 @@
 package openai
 
 import (
-	"github.com/tidwall/gjson"
 	"strings"
+
+	"github.com/MoeForge/moego/ojson"
 )
 
 // observe updates interrupt eligibility before exposing an event downstream.
@@ -11,12 +12,12 @@ func (s *responsesLocalInterrupt) observe(payload []byte) {
 	if s == nil {
 		return
 	}
-	responseID := gjson.GetBytes(payload, "response.id")
+	responseID := ojson.GetBytes(payload, "response.id")
 	id := responseID.String()
-	if responseID.Type != gjson.String || strings.TrimSpace(id) == "" {
+	if responseID.Type != ojson.String || strings.TrimSpace(id) == "" {
 		return
 	}
-	event := gjson.GetBytes(payload, "type").String()
+	event := ojson.GetBytes(payload, "type").String()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if event == "response.created" {
@@ -37,8 +38,8 @@ func (s *responsesLocalInterrupt) classify(payload []byte) (active, terminal boo
 	if s == nil {
 		return false, false
 	}
-	responseID := gjson.GetBytes(payload, "response_id")
-	if responseID.Type != gjson.String || strings.TrimSpace(responseID.String()) == "" {
+	responseID := ojson.GetBytes(payload, "response_id")
+	if responseID.Type != ojson.String || strings.TrimSpace(responseID.String()) == "" {
 		return false, false
 	}
 	id := responseID.String()
@@ -55,7 +56,7 @@ func (s *responsesLocalInterrupt) completeInterrupt(payload []byte) {
 	if s == nil {
 		return
 	}
-	id := gjson.GetBytes(payload, "response_id").String()
+	id := ojson.GetBytes(payload, "response_id").String()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.activeIDs, id)

@@ -138,6 +138,7 @@ class ApiClient {
   private setupInterceptors(): void {
     this.instance.interceptors.request.use(
       (config) => {
+        this.requestRevisions.set(config, this.connectionRevision);
         // 设置 baseURL
         config.baseURL = this.apiBase;
       },
@@ -162,7 +163,7 @@ class ApiClient {
             self.assertIn('const { signal, cleanup } = this.combineRequestSignal(config.signal);', first_client)
             self.assertIn('return await this.instance.request<T>({ ...config, signal });', first_client)
             self.assertIn('} finally {\n      cleanup();', first_client)
-            self.assertIn('__connectionRevision = this.getConnectionRevision();', first_client)
+            self.assertIn('this.requestRevisions.set(config, this.connectionRevision);', first_client)
             self.assertIn('this.isStaleConnection(response.config)', first_client)
             self.assertEqual(first_store.count("apiClient.setConfig({ apiBase: '', managementKey: '' });"), 1)
 

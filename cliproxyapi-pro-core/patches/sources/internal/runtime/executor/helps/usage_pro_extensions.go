@@ -13,7 +13,6 @@ import (
 	apikeypolicy "github.com/router-for-me/CLIProxyAPI/v7/internal/pro/apikeypolicy"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
 	log "github.com/sirupsen/logrus"
-	"github.com/tidwall/gjson"
 )
 
 func prepareUsageRecordForPublish(ctx context.Context, record *usage.Record) {
@@ -55,8 +54,8 @@ func (r *UsageReporter) ObserveUpstreamRequestModel(payload []byte) {
 		return
 	}
 	for _, path := range []string{"model", "request.model"} {
-		value := gjson.GetBytes(payload, path)
-		if value.Type == gjson.String && json.Valid([]byte(value.Raw)) {
+		value := ojson.GetBytes(payload, path)
+		if value.Type == ojson.String && json.Valid([]byte(value.Raw)) {
 			model := strings.TrimSpace(value.String())
 			if model != "" && len(model) <= maxResponseModelLength {
 				r.SetUpstreamModel(model)

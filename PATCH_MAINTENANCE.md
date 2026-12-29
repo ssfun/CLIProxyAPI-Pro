@@ -2,6 +2,10 @@
 
 维护来源是 Core `patches/sources`、独立补丁文件，以及 Management `overlay`。生成后的 upstream 树仅用于验证。静态业务模块保留在当前进程中；不为目录拆分引入新的插件协议。
 
+## 上游版本范围
+
+Core 和 Management 生成器各自只适配最新正式发布的源码布局。新版本到达时，在精确提交上替换旧锚点、重放定制并核对修改清单。遇到未知结构应在写盘前报错。历史构建复现使用对应时期的 Pro 提交及其上游输入。此约定只约束构建输入，现有管理 API、配置、插件数据及备份的运行时兼容性继续保留。
+
 ## 基线与验证证据
 
 当前维护契约见 [`upstream-convergence-contract.md`](scripts/validation/upstream-convergence-contract.md)。分别记录 `last_reviewed_upstream_ref`、`last_validated_upstream_ref` 和 `actual_build_upstream_sha`；清单注释仅表示修改面审查输入，不代表构建或发布状态。以下带版本的小节是历史记录，不覆盖当前契约。只有完成规定验证并保存证据后才推进 validated 字段；构建 SHA 从该次构建输入读取，不能由最新 release 推断。
@@ -39,7 +43,22 @@
 
 Core 验证对 candidate 和 clean baseline 同样应用 `codex_live_media_loopback.patch`：仅将同进程 WebRTC 桥接测试的四个节点限制到回环 ICE 候选，保留真实音频、文本和二进制通道断言；不修改生产网络配置、不跳过测试。上游测试自行隔离主机网络接口后移除该 fixture；补丁漂移必须显式失败。
 
-### Management v1.25.0 compatibility
+### Management v1.29.9 diagnostics
+
+Retire each workaround when the corresponding upstream check passes unaided.
+Model discovery invalidates the live request revision on cleanup without setting state.
+Vite resolves package metadata and the source alias from `import.meta.dirname`.
+The visual editor keeps the native v8 layout and validates the original AST.
+When a payload replacement uses a collection key, resolve YAML aliases with
+`mapAsMap` before building the editor view. Preserve the original AST and its
+anchors for validation. Keep the invalid-rule save guard and the load, repair
+and alias cases in `visualConfigReplacementAliases.test.ts` until upstream
+passes them without this adapter.
+Bun tests load SCSS modules as empty class maps to keep string methods out
+of SSR props. Vite still compiles the real styles. Session checks skip location discovery when
+logged out or missing the key. Both validation entry points require zero ESLint warnings.
+
+### Management v1.25.0 compatibility (historical)
 
 This compatibility change was introduced against v1.25.0
 `b87b9487f63e08ad97b1fb4e7c17b4adb811b922`.

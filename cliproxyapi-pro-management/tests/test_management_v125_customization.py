@@ -10,7 +10,9 @@ class ManagementV125CustomizationTests(unittest.TestCase):
         self.assertNotIn('patch_visual_config_layout', source)
         self.assertFalse((ROOT / 'overlay/src/utils/visualConfigLayout.ts').exists())
         contract = (ROOT.parent / 'scripts/validation/contracts/management-upstream-modified-files.txt').read_text()
-        self.assertNotIn('src/hooks/useVisualConfig.ts', contract)
+        self.assertIn('src/hooks/useVisualConfig.ts', contract)
+        self.assertEqual(source.count("'src/hooks/useVisualConfig.ts'"), 1)
+        self.assertIn('document.toJS({ mapAsMap: true })', source)
 
     def test_connection_probe_uses_pro_transport_without_downgrading_credentials(self):
         source = (ROOT / 'overlay/src/pro/authFiles/connectionTestApi.ts').read_text()

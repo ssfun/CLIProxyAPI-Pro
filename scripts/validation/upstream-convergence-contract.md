@@ -2,12 +2,12 @@
 
 ## 基线字段
 
-本表仅覆盖本轮用量解析、连接版本及列出的退役边界，不代表重新审查了全部业务模块。
+本表记录通用能力收敛所用的正式版源码。历史验证记录保留原始版本和结果。
 
 | 字段 | Core | Management |
 | --- | --- | --- |
-| `last_reviewed_upstream_ref` | v8.0.56 / `585f97deac9aa57c700301221fb1a7085e1827cc` | v1.27.2 / `f154fa9380825c4fe94bc577a9abaa7e505f8875` |
-| `last_validated_upstream_ref` | v8.0.56 / `585f97deac9aa57c700301221fb1a7085e1827cc`（本地基线比较通过，仍有上游已知失败） | v1.27.2 / `f154fa9380825c4fe94bc577a9abaa7e505f8875`（本地验证，见下方证据） |
+| `last_reviewed_upstream_ref` | v8.1.40 / `d7cf8b619c3f817540e4b9ec5761bf1eec1cf7b2` | v1.29.9 / `98adea3111c90721ad458d7c9b547376e2829b9e` |
+| `last_validated_upstream_ref` | v8.1.40 / `d7cf8b619c3f817540e4b9ec5761bf1eec1cf7b2` | v1.29.9 / `98adea3111c90721ad458d7c9b547376e2829b9e` |
 | `actual_build_upstream_sha` | 读取每次 Core 构建的 `CORE_SHA` / `CLIPROXY_COMMIT` | 读取每次 Management 构建的 `MANAGEMENT_SHA` |
 
 `actual_build_upstream_sha` 是产物属性，不是仓库固定版本。CI 的
@@ -22,7 +22,7 @@ Management 资产摘要；只有对应验证成功的记录才是 hosted 验证�
 | --- | --- | --- |
 | `internal/runtime/executor/helps/plugin_executor_usage.go`: `ParsePluginExecutorResponseUsage`, `ObservePluginExecutorStreamUsage` | 保留 `pluginhost/plugin_executor_usage.go` 的转换后发布时点、失败状态、响应头上下文、空流错误和模型观察；不维护协议分派、JSON 提取或字段枚举 | `plugin-responses-usage-scenarios.md`；生成树 `go test ./internal/pluginhost ./internal/runtime/executor/helps`；真实服务器 `e2e/v8-usage-http/run.py` |
 | `internal/runtime/executor/helps/usage_helpers.go`: `StreamUsageBuffer.ObserveClaudeStream`, `ObserveMergedStreamUsage`, `MergeStreamUsageDetail` | 删除 Pro `ObserveClaude`；保留 `prepareUsageRecordForPublish` 同步结算和最终请求模型观察 | `go test ./internal/runtime/executor/helps ./internal/runtime/executor`；`e2e/v8-claude-usage-http/run.py`；缓存首事件保留、错误前用量和取消终态断言不能随方法删除 |
-| `src/services/api/client.ts` 的 `connectionRevision` 与 `captureConnection` | v1.29.3 原生请求向调用方返回原结果，由上游屏蔽旧会话事件。Pro 请求绑定连接版本，切换时取消，排队写入在发送前拦截。早期上游仍使用共享取消逻辑。 | `managementClientV8.test.ts`、`legacyBackendProbe.test.ts`、`apiClientConnectionIsolation.test.ts`、`proManagementTransport.test.ts` 覆盖 A→B→A、迟到的成功与 401、主动取消和排队切换 |
+| `src/services/api/client.ts` 的 `connectionRevision` 与 `captureConnection` | v1.29.9 原生请求向调用方返回原结果，由上游屏蔽旧会话事件。Pro 请求绑定连接版本，切换时取消，排队写入在发送前拦截。 | `managementClientV8.test.ts`、`legacyBackendProbe.test.ts`、`apiClientConnectionIsolation.test.ts`、`proManagementTransport.test.ts` 覆盖 A→B→A、迟到的成功与 401、主动取消和排队切换 |
 
 非流式 Responses 同时存在两处用量时，选择顺序由上游解析器负责（有效嵌套用量优先）；不再承诺旧 Pro 的顶层优先。结构化字段也由上游识别。无用量请求仍必须完成一次成功或失败发布，不能因解析结果为空跳过同步结算和终态记录。
 生产流式适配器此前已直接调用上游 helper，本轮删除的是残留辅助分支；该分支也交付完整 chunk，由上游遍历事件，不再截取第一条 JSON。
@@ -38,9 +38,8 @@ TTFT 继续调用原生 `ObservePluginExecutorStreamTTFT`，不得在收敛时�
 | `sdk/cliproxy/usage`: `Manager.Publish`, `RegisterNamed`；helps 用量发布 | 异步分发不替代发布前同步 API key 配额结算；注册者身份和旧 owner 恢复语义须一致 | `quota-retained-usage-patch-scenarios.md`、用量 HTTP receipt 与 API key policy runtime smoke；结算次数和失败记录均检查 |
 | `internal/runtime/executor/codex_websockets_errors.go`: Retry-After 错误帧处理 | 连接数限制且含有效 Retry-After 时，header 优先于零秒 fallback；常规 HTTP、图片和握手已交还上游 | executor 包的 `TestCodexRetryAfter*`；有效/无效头、HTTP-date、原生 reset、非 429 |
 | helps 请求模型观察与 executor 发出请求边界 | 最终实际 HTTP/帧模型审计，不以别名或响应 model 代替 | executor/helps 模型审计测试、插件模型测试及 HTTP usage receipt |
-| `internal/pluginhost/host_model_stream_callbacks.go`: 流回调生命周期 | RPC 序列化失败必须清理注册流；成功返回不能提前关闭；保持实例归属与同步结算 | pluginhost 包和 `lifecycle-scheduler-scenarios.md` |
 | `src/components/ui/Modal.tsx`、`ConfirmationModal.tsx`、scroll lock | 覆盖层栈、异步关闭生命周期、确认队列和嵌套锁；上游焦点/Escape 支持不等价 | Management 原生及 Pro modal/confirmation 测试，嵌套关闭、卸载和焦点恢复 |
-| `internal/pluginhost/host_test.go`: `reconfigureOnce` 测试局部变量 | `pluginhost_unused_once.patch` 仅移除无用 copylock；v8.0.56 仍需要；上游移除或改正后退役 | `core.sh` 对 candidate/clean baseline 同样应用 fixture，反向检查和 `go vet`；漂移必须失败 |
+| `internal/pluginhost/host_test.go`: `reconfigureOnce` 测试局部变量 | `pluginhost_unused_once.patch` 仅移除无用 copylock；v8.1.40 仍需要；上游移除或改正后退役 | `core.sh` 对 candidate/clean baseline 同样应用 fixture，反向检查和 `go vet`；漂移必须失败 |
 
 额度持久化、认证身份隔离、账号/密钥策略、SQLite 统计备份与动态代理控制仍有独立业务语义；本轮不为这些模块声明新的退役完成状态。具体分组继续遵守 `PATCH_MAINTENANCE.md` 和 `v8-capability-ownership.md`。
 
@@ -48,7 +47,23 @@ TTFT 继续调用原生 `ObservePluginExecutorStreamTTFT`，不得在收敛时�
 
 原生可视化配置核心、凭据基础 API、额度批量加载、完整 transport 构造、Claude 通用失败发布和常规 HTTP Retry-After 均由上游承担。修复新问题时先给出具体失败输入与上游缺口，再添加最小接线；不得重新复制整个算法或函数。
 
-## 本轮验证证据（2026-11-05）
+## 当前退役边界（2026-12-29）
+
+- 启动补装调用上游 `pluginstore.discoverCurrentPluginFiles` 和 `validPluginID`。识别根目录与当前平台目录中的普通及带版本文件。宿主不会加载的 CPU 变体目录不再阻止补装，不移动或删除旧文件。保留启用判断、多源冲突处理和超时控制。
+- 文件列表复用 `extractCodexIDTokenClaims`。模型观察和中断事件使用上游 `ojson`，保留完整字符串检查。Codex 的通用服务档位表由上游测试覆盖，保留 Chat 的带空格大写 ULTRAFAST 场景。
+- 流回调文件恢复为上游原文。旧改写只增加局部变量，对 JSON 和 V2 的编码错误都没有清理作用。本次未注入编码失败，不能据此推断失败路径已被覆盖。
+- API 调用沿用 SDK 的账号跟踪重定向策略，目录过滤沿用发布包，流式执行保留原生尝试标记和交付确认。删除旧版 Home 终态测试补丁，原生即时失败与下一次重新分派测试继续执行。
+- 管理端沿用原生排序、连接版本和系统版本按钮。Pro 仅追加套餐及配额排序、管理请求取消和独立更新按钮。普通配额卡片保留 Codex/Claude 分支，显示历史 Claude 用量的卡片保留 Claude 专用内容。
+
+### 本地验证（2026-12-29）
+
+工作区以 Pro `5bb8e4d` 为基础，包含本轮未提交变更。以下版本字段只记录本地验证。未更新远端验证状态。
+
+- `bash scripts/validation/repo.sh` 启用必需工具后通过 230 项测试及静态检查。
+- Core 使用 Go 1.26.10，在干净源码上运行 `VALIDATION_STATICCHECK=1 VALIDATION_RACE=1 VALIDATION_INSPECTION_E2E=1 bash scripts/validation/core.sh <checkout> <models.json>`。99 个上游文件符合清单，候选测试、两种构建、历史用量、额度恢复及巡检 HTTP 验证通过。最终生成器重新执行预检、回放、依赖整理和测试补丁后，源码与上述验证树逐文件相同。使用该树另行构建并运行 `scripts/validation/e2e/v8-usage-http` 和 `v8-claude-usage-http`，分别通过 5 和 10 个场景。
+- Management 使用 `bash cliproxyapi-pro-management/e2e/connection-revision/run.sh <checkout> <artifact-dir>`。40 个上游文件符合清单，重放哈希一致。Bun 通过 2,993 项，跳过 17 项，强制 signal 回退通过 15 项。类型检查、零警告 lint 和生产构建通过。模型发现清理、YAML 复杂键、Vite 配置、Bun 样式模块及登录地址探测五处诊断已消除，额外验证了 Vite 原生配置加载。另含 6 项 YAML 锚点、别名和复杂键回归，覆盖无效规则拦截与修正后重新加载。本轮未运行浏览器验收。
+
+## 历史验证证据（2026-11-05）
 
 变更基于 Pro `66717c08191dd2246fde7b0dfb1ba0cfbd7eddee` 的未提交工作区；不能仅凭该提交号复现本轮变更，需同时保留工作区 diff / 文件摘要。
 

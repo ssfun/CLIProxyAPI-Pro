@@ -1,4 +1,4 @@
-# last_reviewed_upstream_ref: Management v1.29.7 (2f5ab0eda009a91b7658c065f18a9c310cd5c192), also verified on v1.29.6.
+# Reviewed against Management v1.29.9 (98adea3111c90721ad458d7c9b547376e2829b9e).
 src/App.tsx
 src/components/common/ConfirmationModal.tsx
 src/components/layout/MainLayout.tsx
@@ -12,6 +12,7 @@ src/features/authFiles/components/AuthFileQuotaSection.tsx
 src/features/authFiles/constants.ts
 src/features/authFiles/uiState.ts
 src/features/dashboard/hooks/useDashboardOverview.ts
+src/features/providers/sheets/forms/useModelDiscovery.ts
 src/features/quota/QuotaPage.tsx
 src/features/quota/components/QuotaCard.tsx
 src/features/quota/constants.ts
@@ -21,6 +22,7 @@ src/features/quota/providers/codex/CodexQuotaBody.tsx
 src/features/quota/providers/index.ts
 src/features/quota/providers/types.ts
 src/features/quota/providers/xai/data.ts
+src/hooks/useVisualConfig.ts
 src/pages/LoginPage.module.scss
 src/pages/LoginPage.tsx
 src/pages/SystemPage.tsx
@@ -36,3 +38,4 @@ src/utils/quota/constants.ts
 src/utils/quota/resolvers.ts
 src/utils/quota/validators.ts
 tests/quotaPageLogic.test.ts
+vite.config.ts

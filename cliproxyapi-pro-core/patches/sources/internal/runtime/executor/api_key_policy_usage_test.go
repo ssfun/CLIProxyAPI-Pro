@@ -17,7 +17,7 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v7/sdk/translator"
-	"github.com/tidwall/gjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 type executorPolicyUsageCapture struct {
@@ -287,7 +287,7 @@ func TestModelAuditAntigravityUsesFinalWireModel(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wire := gjson.GetBytes(actual, "model").String()
+		wire := ojson.GetBytes(actual, "model").String()
 		if wire != "gemini-3-pro" || reporter.UpstreamModel() != wire {
 			t.Fatalf("wire=%q recorded=%q", wire, reporter.UpstreamModel())
 		}
@@ -323,7 +323,7 @@ func TestModelAuditCodexLargeFinalWireBody(t *testing.T) {
 						w.WriteHeader(500)
 						return
 					}
-					model := gjson.GetBytes(body, "model")
+					model := ojson.GetBytes(body, "model")
 					if model.Index < 64*1024 {
 						t.Errorf("model must follow large input, offset=%d", model.Index)
 					}

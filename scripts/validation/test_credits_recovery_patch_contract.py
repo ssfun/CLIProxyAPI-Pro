@@ -49,7 +49,7 @@ AUTH_HELPER = '''func ClearAntigravityCreditsUnavailableHintForAuthChecked(auth 
 \tif err != nil || !ok || !hint.Known || hint.Available {
 \t\treturn false
 \t}
-\tif clearFresh || !IsAntigravityCreditsHintFresh(hint, time.Now()) {
+\tif clearFresh || !IsAntigravityCreditsHintFresh(hint, antigravityCreditsNow()) {
 \t\treturn setAntigravityCreditsHint(auth.ID, AntigravityCreditsHint{}, scope)
 \t}
 \treturn false
@@ -81,13 +81,10 @@ class CreditsRecoveryPatchContractTest(unittest.TestCase):
         return source | self.pending
 
     def test_native_atomic_implementations_remain_unchanged_without_legacy_sources(self):
-        for clock in ('time.Now()', 'antigravityCreditsNow()'):
-            with self.subTest(clock=clock):
-                helper = AUTH_HELPER.replace('time.Now()', clock)
-                result = self.replay(NATIVE, helper)
-                self.assertEqual(result, {EXECUTOR: NATIVE, AUTH: helper})
-                self.assertEqual(self.pending, {})
-                self.assertEqual(self.queued, [])
+        result = self.replay(NATIVE, AUTH_HELPER)
+        self.assertEqual(result, {EXECUTOR: NATIVE, AUTH: AUTH_HELPER})
+        self.assertEqual(self.pending, {})
+        self.assertEqual(self.queued, [])
 
     def test_unavailable_hint_check_in_another_function_is_allowed(self):
         reader = 'func creditsAvailable() bool {\n\tif ok && hint.Known && !hint.Available {\n\t\treturn false\n\t}\n\treturn true\n}\n'
@@ -104,7 +101,7 @@ class CreditsRecoveryPatchContractTest(unittest.TestCase):
             (NATIVE.replace('\t\tantigravityCreditsBalanceByAuth.Delete(key)\n', ''), AUTH_HELPER),
             (NATIVE, ''), (NATIVE, AUTH_HELPER + AUTH_HELPER),
             (NATIVE, AUTH_HELPER.replace('\tdefer unlock()\n', '')),
-            (NATIVE, AUTH_HELPER.replace('time.Now()', 'anotherClock()')),
+            (NATIVE, AUTH_HELPER.replace('antigravityCreditsNow()', 'time.Now()')),
             (NATIVE, AUTH_HELPER.replace(' || hint.Available', '')),
         ):
             with self.subTest(executor=executor[:60], auth=auth[:60]):

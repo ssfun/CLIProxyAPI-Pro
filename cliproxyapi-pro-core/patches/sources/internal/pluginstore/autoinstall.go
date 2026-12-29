@@ -3,9 +3,6 @@ package pluginstore
 import (
 	"context"
 	"net/http"
-	"os"
-	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -13,10 +10,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
-	"golang.org/x/sys/cpu"
 )
-
-var autoInstallPluginIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 const autoInstallTimeout = 2 * time.Minute
 
@@ -220,7 +214,7 @@ func enabledConfiguredPluginIDs(cfg AutoInstallConfig) []string {
 		if id == "" {
 			continue
 		}
-		if !autoInstallValidatePluginID(id) {
+		if !validPluginID(id) {
 			continue
 		}
 		ids = append(ids, id)
@@ -230,7 +224,7 @@ func enabledConfiguredPluginIDs(cfg AutoInstallConfig) []string {
 }
 
 func installedPluginIDs(pluginsDir string) (map[string]struct{}, error) {
-	files, err := autoInstallDiscoverPluginFiles(pluginsDir)
+	files, err := discoverCurrentPluginFiles(pluginsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -239,106 +233,6 @@ func installedPluginIDs(pluginsDir string) (map[string]struct{}, error) {
 		out[file.ID] = struct{}{}
 	}
 	return out, nil
-}
-
-type autoInstallPluginFile struct {
-	ID   string
-	Path string
-}
-
-func autoInstallValidatePluginID(id string) bool {
-	return autoInstallPluginIDPattern.MatchString(id)
-}
-
-func autoInstallPluginIDFromPath(path string) string {
-	base := filepath.Base(path)
-	lowerBase := strings.ToLower(base)
-	for _, extension := range []string{".so", ".dylib", ".dll"} {
-		if strings.HasSuffix(lowerBase, extension) {
-			return base[:len(base)-len(extension)]
-		}
-	}
-	return base
-}
-
-func autoInstallPluginExtension(goos string) string {
-	switch goos {
-	case "darwin":
-		return ".dylib"
-	case "windows":
-		return ".dll"
-	default:
-		return ".so"
-	}
-}
-
-func autoInstallDiscoverPluginFiles(root string) ([]autoInstallPluginFile, error) {
-	root = strings.TrimSpace(root)
-	if root == "" {
-		root = "plugins"
-	}
-
-	candidates := autoInstallCandidateDirs(root, runtime.GOOS, runtime.GOARCH, autoInstallCPUVariant())
-	extension := autoInstallPluginExtension(runtime.GOOS)
-	selected := make([]autoInstallPluginFile, 0)
-	seen := make(map[string]struct{})
-	for _, dir := range candidates {
-		entries, errReadDir := os.ReadDir(dir)
-		if errReadDir != nil {
-			if os.IsNotExist(errReadDir) {
-				continue
-			}
-			return nil, errReadDir
-		}
-		files := make([]string, 0, len(entries))
-		for _, entry := range entries {
-			if entry == nil || !entry.Type().IsRegular() {
-				continue
-			}
-			if strings.HasSuffix(strings.ToLower(entry.Name()), extension) {
-				files = append(files, filepath.Join(dir, entry.Name()))
-			}
-		}
-		sort.Strings(files)
-		for _, path := range files {
-			id := autoInstallPluginIDFromPath(path)
-			if !autoInstallValidatePluginID(id) {
-				continue
-			}
-			if _, exists := seen[id]; exists {
-				continue
-			}
-			seen[id] = struct{}{}
-			selected = append(selected, autoInstallPluginFile{ID: id, Path: path})
-		}
-	}
-	return selected, nil
-}
-
-func autoInstallCandidateDirs(root, goos, goarch, variant string) []string {
-	dirs := make([]string, 0, 3)
-	if variant != "" {
-		dirs = append(dirs, filepath.Join(root, goos, goarch+"-"+variant))
-	}
-	dirs = append(dirs, filepath.Join(root, goos, goarch))
-	dirs = append(dirs, root)
-	return dirs
-}
-
-func autoInstallCPUVariant() string {
-	if runtime.GOARCH != "amd64" {
-		return ""
-	}
-	if cpu.X86.HasAVX512F && cpu.X86.HasAVX512BW && cpu.X86.HasAVX512CD && cpu.X86.HasAVX512DQ && cpu.X86.HasAVX512VL {
-		return "v4"
-	}
-	if cpu.X86.HasAVX && cpu.X86.HasAVX2 && cpu.X86.HasBMI1 && cpu.X86.HasBMI2 && cpu.X86.HasFMA {
-		return "v3"
-	}
-	if cpu.X86.HasSSE3 && cpu.X86.HasSSSE3 && cpu.X86.HasSSE41 && cpu.X86.HasSSE42 && cpu.X86.HasPOPCNT {
-		return "v2"
-	}
-	return "v1"
 }
 
 func autoInstallHTTPClient(proxyURL string) HTTPDoer {

@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/auth/codex"
 	proquota "github.com/router-for-me/CLIProxyAPI/v7/internal/pro/quota"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
 )
@@ -43,40 +41,6 @@ func xaiAuthFilePlanType(auth *coreauth.Auth) string {
 	return ""
 }
 
-func extractCodexIDTokenClaimsFromRaw(idTokenRaw string) gin.H {
-	idToken := strings.TrimSpace(idTokenRaw)
-	if idToken == "" {
-		return nil
-	}
-	claims, err := codex.ParseJWTToken(idToken)
-	if err != nil || claims == nil {
-		return nil
-	}
-	return codexIDTokenClaimsEntry(claims)
-}
-func codexIDTokenClaimsEntry(claims *codex.JWTClaims) gin.H {
-	if claims == nil {
-		return nil
-	}
-	result := gin.H{}
-	if v := strings.TrimSpace(claims.CodexAuthInfo.ChatgptAccountID); v != "" {
-		result["chatgpt_account_id"] = v
-	}
-	if v := strings.TrimSpace(claims.CodexAuthInfo.ChatgptPlanType); v != "" {
-		result["plan_type"] = v
-	}
-	if v := claims.CodexAuthInfo.ChatgptSubscriptionActiveStart; v != nil {
-		result["chatgpt_subscription_active_start"] = v
-	}
-	if v := claims.CodexAuthInfo.ChatgptSubscriptionActiveUntil; v != nil {
-		result["chatgpt_subscription_active_until"] = v
-	}
-
-	if len(result) == 0 {
-		return nil
-	}
-	return result
-}
 func authFileLastError(auth *coreauth.Auth) *coreauth.Error {
 	if auth == nil {
 		return nil

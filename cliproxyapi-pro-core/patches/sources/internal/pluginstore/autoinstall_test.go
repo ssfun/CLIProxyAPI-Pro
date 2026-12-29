@@ -201,33 +201,41 @@ func TestEnsureConfiguredPluginsInstalledSkipsDisabledPlugin(t *testing.T) {
 }
 
 func TestEnsureConfiguredPluginsInstalledSkipsInstalledPlugin(t *testing.T) {
-	root := t.TempDir()
-	targetDir := filepath.Join(root, runtime.GOOS, runtime.GOARCH)
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
-		t.Fatalf("MkdirAll() error = %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(targetDir, "sample-provider"+autoInstallPluginExtension(runtime.GOOS)), []byte("plugin"), 0o755); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-	cfg := &fakeAutoInstallConfig{
-		Enabled: true,
-		Dir:     root,
-		Configs: map[string]fakeAutoInstallPlugin{
-			"sample-provider": {Enabled: enabledBoolPtr(true)},
-		},
-	}
-	called := false
-	report := ensureConfiguredPluginsInstalled(context.Background(), cfg, autoInstallOptions{
-		Install: func(context.Context, Client, Plugin, InstallOptions) (InstallResult, error) {
-			called = true
-			return InstallResult{}, nil
-		},
-	})
-	if called {
-		t.Fatal("installer called for already installed plugin")
-	}
-	if len(report.Installed) != 0 || len(report.Warnings) != 0 {
-		t.Fatalf("report = %#v, want empty", report)
+	for _, name := range []string{
+		"sample-provider" + pluginExtension(runtime.GOOS),
+		versionedPluginFileName("sample-provider", "1.2.3", runtime.GOOS),
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			targetDir := filepath.Join(root, runtime.GOOS, runtime.GOARCH)
+			if err := os.MkdirAll(targetDir, 0o755); err != nil {
+				t.Fatalf("MkdirAll() error = %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(targetDir, name), []byte("plugin"), 0o755); err != nil {
+				t.Fatalf("WriteFile() error = %v", err)
+			}
+			cfg := &fakeAutoInstallConfig{
+				Enabled: true,
+				Dir:     root,
+				Configs: map[string]fakeAutoInstallPlugin{
+					"sample-provider": {Enabled: enabledBoolPtr(true)},
+				},
+			}
+			called := false
+			report := ensureConfiguredPluginsInstalled(context.Background(), cfg, autoInstallOptions{
+				HTTPClient: autoInstallFakeDoer{},
+				Install: func(context.Context, Client, Plugin, InstallOptions) (InstallResult, error) {
+					called = true
+					return InstallResult{}, nil
+				},
+			})
+			if called {
+				t.Fatal("installer called for already installed plugin")
+			}
+			if len(report.Installed) != 0 || len(report.Warnings) != 0 {
+				t.Fatalf("report = %#v, want empty", report)
+			}
+		})
 	}
 }
 

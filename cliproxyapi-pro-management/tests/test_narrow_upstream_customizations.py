@@ -55,9 +55,9 @@ export function resolveCodexChatgptAccountId(file: AuthFileItem): string | null 
   const metadata = file.metadata as Record<string, unknown> | null;
   const attributes = file.attributes as Record<string, unknown> | null;
 
-  const candidates = [file.id_token, metadata?.id_token, attributes?.id_token];
+  const tokenCandidates = [file.id_token, metadata?.id_token, attributes?.id_token];
 
-  for (const candidate of candidates) {
+  for (const candidate of tokenCandidates) {
     const id = extractCodexChatgptAccountId(candidate);
     if (id) return id;
   }
@@ -98,7 +98,7 @@ class NarrowUpstreamCustomizationsTest(unittest.TestCase):
 
     def test_codex_account_id_patch_preserves_upstream_direct_candidates(self) -> None:
         direct = "  const directCandidates = [file.chatgpt_account_id];\n  for (const candidate of directCandidates) {\n    const id = normalizeStringValue(candidate);\n    if (id) return id;\n  }\n"
-        source = CODEX_RESOLVER_SOURCE.replace('const candidates = [file.id_token', direct + '  const tokenCandidates = [file.id_token').replace('of candidates)', 'of tokenCandidates)')
+        source = CODEX_RESOLVER_SOURCE.replace("  const tokenCandidates", direct + "  const tokenCandidates")
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir)
             path = target / 'src/utils/quota/resolvers.ts'
@@ -128,7 +128,7 @@ class NarrowUpstreamCustomizationsTest(unittest.TestCase):
             self.assertIn('const resolveAccountIdCandidate', first)
             self.assertIn('record.account_id', first)
             self.assertIn('record.accountId', first)
-            self.assertIn('for (const candidate of candidates)', first)
+            self.assertIn('for (const candidate of tokenCandidates)', first)
             self.assertIn('if (accountId) return accountId;', first)
             self.assertIn('    file,\n    metadata,\n    attributes,', first)
             self.assertEqual(1, first.count('export function resolveCodexChatgptAccountId'))

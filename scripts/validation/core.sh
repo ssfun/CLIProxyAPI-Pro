@@ -155,19 +155,11 @@ PY
 }
 
 apply_candidate_customization() {
-  local catalog=sdk/cliproxy/modelcatalog/publication/antigravity.go
-  local surface_args=(--ignore internal/registry/models/models.json)
-  if [[ -f "${upstream_root}/${catalog}" ]]; then
-    native_test_packages+=("./${catalog%/*}")
-  else
-    # Before v8.1.39 the catalog was built entirely in antigravity_models.go.
-    surface_args+=(--allow-unmodified "${catalog}")
-  fi
   python3 "${repo_root}/cliproxyapi-pro-core/patches/apply_upstream_patches.py" || return
   python3 "${repo_root}/scripts/validation/check_patch_surface.py" \
     "${upstream_root}" \
     "${repo_root}/scripts/validation/contracts/core-upstream-modified-files.txt" \
-    "${surface_args[@]}" || return
+    --ignore internal/registry/models/models.json || return
   go -C "${upstream_root}" mod tidy || return
   git -C "${upstream_root}" diff --check || return
 }
@@ -270,21 +262,9 @@ apply_validation_fixture_adjustments() {
   local fixture_name
   local fixture_patch
   # Change test setup only, identically for candidate and baseline.
-  for fixture_name in codex_live_media_loopback auth_manager_initialization pluginhost_unused_once targeted_oauth_waiter_cleanup home_codex_terminal_delivery \
+  for fixture_name in codex_live_media_loopback auth_manager_initialization pluginhost_unused_once targeted_oauth_waiter_cleanup \
     websocket_replay_cleanup websocket_home_registry_cleanup startup_model_catalog_isolation \
     antigravity_refresh_cleanup openai_compat_publication websocket_prewarm_delivery; do
-    # The plugin-route prewarm tests first appeared in v8.1.39.
-    if [[ "${fixture_name}" == websocket_prewarm_delivery && \
-      ! -f "${source_root}/sdk/api/handlers/openai/openai_responses_websocket_prewarm_fallback_test.go" ]]; then
-      continue
-    fi
-    # v8.1.19 keeps the active turn alive to deliver terminal errors and tests
-    # immediate failures. Keep that upstream timing when its regression is present.
-    if [[ "${fixture_name}" == home_codex_terminal_delivery ]] && \
-      grep -Fq 'func TestHomeCodexTerminalStreamFailureDeliversErrorWithoutRetry(' \
-        "${source_root}/internal/runtime/executor/home_codex_terminal_test.go"; then
-      continue
-    fi
     fixture_patch="${repo_root}/scripts/validation/fixtures/${fixture_name}.patch"
     if git -C "${source_root}" apply --reverse --check "${fixture_patch}" >/dev/null 2>&1; then
       continue
@@ -298,6 +278,7 @@ apply_validation_fixture_adjustments() {
 }
 
 native_test_packages=(
+  ./sdk/cliproxy/modelcatalog/publication
   ./cmd/server
   ./internal/api
   ./internal/api/handlers/management

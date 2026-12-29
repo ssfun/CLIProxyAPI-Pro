@@ -3,43 +3,15 @@ package chat_completions
 import (
 	"testing"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
-func TestConvertOpenAIRequestToCodexNormalizesFastServiceTier(t *testing.T) {
-	tests := []struct {
-		name        string
-		serviceTier any
-		want        string
-	}{
-		{name: "fast alias", serviceTier: "fast", want: "priority"},
-		{name: "priority", serviceTier: "priority", want: "priority"},
-		{name: "ultrafast", serviceTier: "ultrafast", want: "ultrafast"},
-		{name: "normalized ultrafast", serviceTier: " ULTRAFAST ", want: "ultrafast"},
-		{name: "normalized priority", serviceTier: " PRIORITY ", want: "priority"},
-		{name: "unsupported tier", serviceTier: "default"},
-		{name: "non-string tier", serviceTier: 1},
+func TestConvertOpenAIRequestToCodexTrimmedUltraFast(t *testing.T) {
+	output, err := ConvertOpenAIRequestToCodex("gpt-5.6", []byte(`{"model":"gpt-5.6","messages":[],"service_tier":" ULTRAFAST "}`), true)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			input := []byte(`{"model":"gpt-5.6","messages":[]}`)
-			var err error
-			input, err = sjson.SetBytes(input, "service_tier", tt.serviceTier)
-			if err != nil {
-				t.Fatal(err)
-			}
-			output, err := ConvertOpenAIRequestToCodex("gpt-5.6", input, true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			serviceTier := gjson.GetBytes(output, "service_tier")
-			if got := serviceTier.String(); got != tt.want {
-				t.Fatalf("service_tier = %q, want %q: %s", got, tt.want, output)
-			}
-			if tt.want == "" && serviceTier.Exists() {
-				t.Fatalf("unsupported service_tier was forwarded: %s", output)
-			}
-		})
+	if got := ojson.GetBytes(output, "service_tier").String(); got != "ultrafast" {
+		t.Fatalf("service_tier = %q, want ultrafast", got)
 	}
 }

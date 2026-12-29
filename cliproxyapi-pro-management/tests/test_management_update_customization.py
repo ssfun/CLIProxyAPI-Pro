@@ -24,6 +24,7 @@ export function SystemPage() {
   }, [fetchConfig]);
 
   return (
+      <section className={styles.panorama} data-reveal>
             <button
               type="button"
               className={`${styles.infoTile} ${styles.tapTile}`}
@@ -34,6 +35,12 @@ export function SystemPage() {
               </div>
               <div className={styles.tileValue}>{appVersion}</div>
             </button>
+        <div>
+          <div>
+            <strong>{buildTime}</strong>
+          </div>
+        </div>
+      </section>
   );
 }
 """
@@ -64,19 +71,19 @@ class ManagementUpdateCustomizationTest(unittest.TestCase):
             ).read_text()
             self.assertIn("apiClient.post<ManagementUpdateResult>('/management-panel/check-update')", service)
             extension = (
-                SCRIPT_PATH.parent / 'overlay/src/pro/system/ManagementVersionTileExtension.tsx'
+                SCRIPT_PATH.parent / 'overlay/src/pro/system/ManagementUpdateButton.tsx'
             ).read_text()
             self.assertEqual(
-                page.count("from '@/pro/system/ManagementVersionTileExtension'"),
+                page.count("from '@/pro/system/ManagementUpdateButton'"),
                 1,
             )
-            self.assertIn('<ManagementVersionTileExtension', page)
-            self.assertIn('appVersion={appVersion}', page)
-            self.assertIn('onVersionTap={handleInfoVersionTap}', page)
+            self.assertIn('<ManagementUpdateButton', page)
+            self.assertIn('{appVersion}', page)
+            self.assertIn('onClick={handleInfoVersionTap}', page)
             self.assertIn('const result = await checkManagementPanelUpdate();', extension)
             self.assertIn('if (result.updated)', extension)
             self.assertIn("nextUrl.searchParams.set('_management_updated'", extension)
-            self.assertNotIn('<button\n              type="button"\n              className={`${styles.infoTile}', page)
+            self.assertIn('<button\n              type="button"\n              className={`${styles.infoTile}', page)
 
 
 if __name__ == '__main__':

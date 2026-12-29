@@ -12,20 +12,9 @@ CUSTOMIZATIONS = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CUSTOMIZATIONS)
 
 
-AUTH_FILES_PAGE_SOURCE = """import {
-  sortAuthFiles,
-} from '@/features/authFiles/utils';
-import { buildQuotaSearchValues, matchesQuotaSearch } from '@/pro/modules/quota';
+AUTH_FILES_PAGE_SOURCE = """import { getAuthFileListResults } from '@/features/authFiles/logic';
 
 export function AuthFilesPage() {
-  const normalizedFilter = normalizeProviderKey(String(filter));
-  const enabledOnly = statusFilterMode === 'enabled';
-
-  const handleStatusFilterModeChange = useCallback((nextMode: AuthFilesStatusFilterMode) => {
-    setStatusFilterMode(nextMode);
-    setPage(1);
-  }, []);
-
   const sortOptions = useMemo(
     () => [
       { value: 'default', label: t('auth_files.sort_default') },
@@ -35,7 +24,7 @@ export function AuthFilesPage() {
     [t]
   );
 
-  const sorted = useMemo(() => sortAuthFiles(filtered, sortMode), [filtered, sortMode]);
+  const results = getAuthFileListResults(files, provider, search, sortMode);
 
   return (
     <AuthFilesToolbar
@@ -93,8 +82,9 @@ class AuthFilesSortingCustomizationTest(unittest.TestCase):
 
             page = page_path.read_text()
             self.assertNotIn('  sortAuthFiles,\n', page)
-            self.assertIn('const sortOptions = quotaSortOptions;', page)
-            self.assertIn('sortFilesWithQuota(filtered)', page)
+            self.assertEqual(page.count('...quotaSortOptions,'), 1)
+            self.assertIn("value: 'priority'", page)
+            self.assertIn('getAuthFileListResults(files, provider, search, sortMode)', page)
             self.assertIn('sortMode={effectiveSortMode}', page)
             self.assertIn("'plan', 'quota'", ui_state_path.read_text())
 

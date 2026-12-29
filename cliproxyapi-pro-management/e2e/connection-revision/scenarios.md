@@ -8,11 +8,13 @@
 - Caller cancellation must still reach the adapter when combined with the connection abort signal, including the AbortSignal.any fallback.
 - Pro requests queued before a switch must never dispatch against the new server; fresh Pro requests must retain v0 namespace, credentials, and request options.
 
-Validation uses the generated v1.27.2 client and real Axios pipeline with controlled delayed adapters, plus existing generator idempotence tests, Pro transport tests, typecheck and build. This is isolated transport integration coverage, not browser E2E; server/browser lifecycle is outside this counter-only change.
+Validation uses the generated v1.29.9 client and real Axios pipeline with controlled delayed adapters, plus existing generator idempotence tests, Pro transport tests, typecheck and build. This is isolated transport integration coverage, not browser E2E; server/browser lifecycle is outside this counter-only change.
 
-## Reproduction and result (2026-11-05)
+## Reproduction
 
-Run `./cliproxyapi-pro-management/e2e/connection-revision/run.sh /absolute/path/to/clean-v1.27.2 /absolute/path/to/artifacts`. Dependencies require registry access; full HTTP integration tests require localhost binding permission.
+Run `./cliproxyapi-pro-management/e2e/connection-revision/run.sh /absolute/path/to/clean-v1.29.9 /absolute/path/to/artifacts`. Dependencies require registry access; full HTTP integration tests require localhost binding permission.
+
+## Historical run (2026-11-05)
 
 Verified upstream: `f154fa9380825c4fe94bc577a9abaa7e505f8875` (v1.27.2). Full replay and repeat replay hashes matched; patch surface matched 41 modified upstream files. Python customization suite: 124 passed. Targeted transport/metadata: 18 passed. AbortSignal.any fallback: 7 passed. Full Bun suite: 2268 passed (unrestricted localhost run). Lint exited 0; a final type-only fixture cleanup removed the two new explicit-any warnings. Typecheck and production build passed.
 

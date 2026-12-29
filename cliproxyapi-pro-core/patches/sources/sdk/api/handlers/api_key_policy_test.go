@@ -20,7 +20,7 @@ import (
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
-	"github.com/tidwall/gjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 type apiKeyPolicyStatusError struct{ status int }
@@ -47,7 +47,7 @@ func TestAPIKeyPolicyMapsBodyBeforeRoutingAndFiltersProviders(t *testing.T) {
 	decision := profileDecisionForTest([]string{"codex"}, []string{"gpt-5"}, map[string]string{"smart": "gpt-5"})
 	ctx := apikeypolicy.WithDecision(context.Background(), decision)
 	ctx, model, body, errMsg := applyAPIKeyModelPolicy(nil, ctx, "smart", []byte(`{"model":"smart","input":"keep"}`))
-	if errMsg != nil || model != "gpt-5" || gjson.GetBytes(body, "model").String() != "gpt-5" || gjson.GetBytes(body, "input").String() != "keep" {
+	if errMsg != nil || model != "gpt-5" || ojson.GetBytes(body, "model").String() != "gpt-5" || ojson.GetBytes(body, "input").String() != "keep" {
 		t.Fatalf("model=%q body=%s error=%#v", model, body, errMsg)
 	}
 	providers, errMsg := applyAPIKeyProviderPolicy(ctx, []string{"gemini", "codex", "claude"})
@@ -65,7 +65,7 @@ func TestAPIKeyPolicyExactAutoMappingWinsBeforeGlobalResolution(t *testing.T) {
 	for requested, want := range map[string]string{"auto": "gpt-5", "auto(high)": "gpt-5(high)"} {
 		ctx := apikeypolicy.WithDecision(context.Background(), decision)
 		ctx, model, body, errMsg := applyAPIKeyModelPolicy(nil, ctx, requested, []byte(`{"model":"`+requested+`"}`))
-		if errMsg != nil || model != want || gjson.GetBytes(body, "model").String() != want {
+		if errMsg != nil || model != want || ojson.GetBytes(body, "model").String() != want {
 			t.Fatalf("requested=%q model=%q body=%s error=%#v", requested, model, body, errMsg)
 		}
 		frozen, ok := apikeypolicy.DecisionFromContext(ctx)
@@ -290,19 +290,19 @@ func TestAPIKeyPolicyReturnsStableForbiddenAndUnavailableErrors(t *testing.T) {
 	decision := profileDecisionForTest([]string{"codex"}, []string{"gpt-5"}, nil)
 	ctx := apikeypolicy.WithDecision(context.Background(), decision)
 	_, _, _, errMsg := applyAPIKeyModelPolicy(nil, ctx, "claude-opus", []byte(`{"model":"claude-opus"}`))
-	if errMsg == nil || errMsg.StatusCode != http.StatusForbidden || !gjson.Get(errMsg.Error.Error(), "error.code").Exists() || gjson.Get(errMsg.Error.Error(), "error.code").String() != "profile_model_forbidden" {
+	if errMsg == nil || errMsg.StatusCode != http.StatusForbidden || !ojson.Get(errMsg.Error.Error(), "error.code").Exists() || ojson.Get(errMsg.Error.Error(), "error.code").String() != "profile_model_forbidden" {
 		t.Fatalf("model error=%#v", errMsg)
 	}
-	if errMsg = requireAPIKeyExecutionProvider(ctx, "gemini"); errMsg == nil || errMsg.StatusCode != http.StatusForbidden || gjson.Get(errMsg.Error.Error(), "error.code").String() != "profile_provider_forbidden" {
+	if errMsg = requireAPIKeyExecutionProvider(ctx, "gemini"); errMsg == nil || errMsg.StatusCode != http.StatusForbidden || ojson.Get(errMsg.Error.Error(), "error.code").String() != "profile_provider_forbidden" {
 		t.Fatalf("provider error=%#v", errMsg)
 	}
 	quotaErr := &apikeypolicy.QuotaExceededError{Metric: "requests", Used: 1, Limit: 1}
-	if errMsg = apiKeyPolicyExecutionError(quotaErr); errMsg == nil || errMsg.StatusCode != http.StatusTooManyRequests || gjson.Get(errMsg.Error.Error(), "error.code").String() != "api_key_quota_exceeded" {
+	if errMsg = apiKeyPolicyExecutionError(quotaErr); errMsg == nil || errMsg.StatusCode != http.StatusTooManyRequests || ojson.Get(errMsg.Error.Error(), "error.code").String() != "api_key_quota_exceeded" {
 		t.Fatalf("quota error=%#v", errMsg)
 	}
 	badCtx := apikeypolicy.WithDecision(context.Background(), apikeypolicy.RequestPolicyDecision{})
 	_, _, _, errMsg = applyAPIKeyModelPolicy(nil, badCtx, "gpt-5", nil)
-	if errMsg == nil || errMsg.StatusCode != http.StatusServiceUnavailable || gjson.Get(errMsg.Error.Error(), "error.code").String() != "api_key_policy_unavailable" {
+	if errMsg == nil || errMsg.StatusCode != http.StatusServiceUnavailable || ojson.Get(errMsg.Error.Error(), "error.code").String() != "api_key_policy_unavailable" {
 		t.Fatalf("unavailable error=%#v", errMsg)
 	}
 }

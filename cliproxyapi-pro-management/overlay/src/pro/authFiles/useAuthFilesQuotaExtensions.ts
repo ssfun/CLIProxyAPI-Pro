@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import type { TFunction } from 'i18next';
-import { sortAuthFiles } from '@/features/authFiles/logic';
 import type { AuthFilesSortMode } from '@/features/authFiles/uiState';
 import { useQuotaStore } from '@/stores';
 import type { AuthFileItem } from '@/types';
@@ -65,11 +64,7 @@ export function useAuthFilesQuotaExtensions({
   }, [files, isCurrentLayer]);
 
   const sortOptions = useMemo(() => {
-    const options: Array<{ value: AuthFilesSortMode; label: string }> = [
-      { value: 'default', label: t('auth_files.sort_default') },
-      { value: 'az', label: t('auth_files.sort_az') },
-      { value: 'priority', label: t('auth_files.sort_priority') },
-    ];
+    const options: Array<{ value: AuthFilesSortMode; label: string }> = [];
     if (planSortAvailable) {
       options.push({ value: 'plan', label: t('auth_files.sort_plan_desc') });
     }
@@ -99,7 +94,7 @@ export function useAuthFilesQuotaExtensions({
           compareAuthFilesByAvailableQuotaDescending(a, b, quotaSearchStore)
         );
       }
-      return sortAuthFiles(items, effectiveSortMode);
+      return items;
     },
     [effectiveSortMode, quotaSearchStore]
   );

@@ -1,4 +1,4 @@
-# Reviewed against Core v8.1.8 through v8.1.11 (52532d8f3d082d21360a192c6d76c8783847de97).
+# Reviewed against Core v8.1.40 (d7cf8b619c3f817540e4b9ec5761bf1eec1cf7b2).
 cmd/server/main.go	must-remain-host-patch	plugin-bootstrap	retain-configured-plugin-install-before-host-start
 config.example.yaml	must-remain-host-patch	host-configuration	retain-pro-panel-and-plugin-configuration-contract
 go.mod	must-remain-host-patch	pro-runtime-dependencies	retain-current-pro-runtime-dependencies
@@ -28,7 +28,6 @@ internal/config/config_defaults.go	must-remain-host-patch	management-panel	retai
 internal/managementasset/updater.go	must-remain-host-patch	management-panel	retain-pro-release-source-and-private-asset-auth
 internal/pluginhost/adapters_executors.go	generic-host-hook	plugin-executor-usage	upstream-complete-plugin-executor-usage-observation
 internal/pluginhost/auth_provider.go	generic-host-hook	plugin-auth	upstream-disabled-state-and-storage-normalization
-internal/pluginhost/host_model_stream_callbacks.go	upstream-generic-fix	plugin-stream-lifecycle	upstream-stream-close-after-rpc-response
 internal/pluginhost/http_bridge.go	must-remain-host-patch	final-outbound-transport	retain-effective-proxy-resolution-for-plugin-wire-profiles
 internal/pluginhost/snapshot.go	generic-host-hook	plugin-quota	upstream-quota-capability-snapshot
 internal/pluginhost/wire_v2_gen.go	upstream-generic-fix	plugin-quota	upstream-generated-v2-quota-field-parity

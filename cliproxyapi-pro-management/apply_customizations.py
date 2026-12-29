@@ -460,16 +460,6 @@ def ensure_string_union_member(
     write(path, f'{text[:start]}{updated}{text[end + 1 :]}')
 
 
-def remove_once(path: Path, old: str, present: str) -> None:
-    text = read(path)
-    if present in text:
-        return
-    match_count = text.count(old)
-    if match_count != 1:
-        raise RuntimeError(f'Expected one pattern in {path}, found {match_count}: {old[:120]!r}')
-    write(path, text.replace(old, '', 1))
-
-
 def auth_files_page_path(target: Path) -> Path:
     path = target / 'src/features/authFiles/AuthFilesPage.tsx'
     if not path.is_file():
@@ -1079,12 +1069,6 @@ def patch_api_client_connection_isolation(target: Path) -> None:
         "private connectionAbortController =",
     )
     text = read(client)
-    native_owns_responses = 'this.requestRevisions.set(config, this.connectionRevision);' in text
-    revision_field = 'managementConnectionRevision' if native_owns_responses else '__connectionRevision'
-    native_dispatch = (
-        '    if (revision === undefined) return this.instance.request<T>(config);\n'
-        if native_owns_responses else ''
-    )
     if 'this.connectionAbortController.abort();' not in text:
         old = "      this.connectionRevision += 1;\n"
         new = (
@@ -1095,6 +1079,8 @@ def patch_api_client_connection_isolation(target: Path) -> None:
         if text.count(old) != 1:
             raise RuntimeError(f'Expected latest connection-change shape in {client}')
         write(client, text.replace(old, new, 1))
+    if text.count('this.requestRevisions.set(config, this.connectionRevision);') != 1:
+        raise RuntimeError(f'Expected native request revision tracking in {client}')
     if 'this.connectionAbortController.abort();' not in read(client):
         raise RuntimeError(f'Pattern not found in {client}: connection change handling')
     # Preserve upstream documentation while anchoring on executable method shape.
@@ -1138,22 +1124,21 @@ def patch_api_client_connection_isolation(target: Path) -> None:
         "    return { signal: controller.signal, cleanup };\n"
         "  }\n\n"
         "  private async request<T = unknown>(config: AxiosRequestConfig & { managementConnectionRevision?: number }): Promise<AxiosResponse<T>> {\n"
-        f"    const revision = config.managementConnectionRevision;\n{native_dispatch}"
+        "    const revision = config.managementConnectionRevision;\n"
+        "    if (revision === undefined) return this.instance.request<T>(config);\n"
         "    const { signal, cleanup } = this.combineRequestSignal(config.signal);\n"
         "    try {\n"
-        "      if (revision !== undefined) {\n"
-        "        // Let a synchronous connection change cancel a queued Pro request before dispatch.\n"
-        "        await Promise.resolve();\n"
-        "        if (revision !== this.connectionRevision) throw this.staleConnectionError();\n"
-        "      }\n"
+        "      // Let a synchronous connection change cancel a queued Pro request before dispatch.\n"
+        "      await Promise.resolve();\n"
+        "      if (revision !== this.connectionRevision) throw this.staleConnectionError();\n"
         "      return await this.instance.request<T>({ ...config, signal });\n"
         "    } finally {\n"
         "      cleanup();\n"
         "    }\n"
         "  }\n\n"
         "  private isStaleConnection(config: AxiosRequestConfig | undefined): boolean {\n"
-        f"    const revision = (config as AxiosRequestConfig & {{ {revision_field}?: number }} | undefined)\n"
-        f"      ?.{revision_field};\n"
+        "    const revision = (config as AxiosRequestConfig & { managementConnectionRevision?: number } | undefined)\n"
+        "      ?.managementConnectionRevision;\n"
         "    return typeof revision === 'number' && revision !== this.getConnectionRevision();\n"
         "  }\n\n"
         "  private staleConnectionError(): Error {\n"
@@ -1162,17 +1147,6 @@ def patch_api_client_connection_isolation(target: Path) -> None:
         + interceptor_header,
         'private isStaleConnection(config: AxiosRequestConfig | undefined)',
     )
-    if not native_owns_responses:
-        insert_once(
-            client,
-            "    this.instance.interceptors.request.use(\n"
-            "      (config) => {\n",
-            "    this.instance.interceptors.request.use(\n"
-            "      (config) => {\n"
-            "        (config as AxiosRequestConfig & { __connectionRevision?: number })\n"
-            "          .__connectionRevision = this.getConnectionRevision();\n",
-            '.__connectionRevision = this.getConnectionRevision();',
-        )
     replace_once(
         client,
         "      (response) => {\n"
@@ -1417,11 +1391,10 @@ def patch_codex_account_id_resolver(target: Path) -> None:
         "  return resolveAccountIdCandidate(payload);\n"
         "}\n",
     )
-    token_candidates = 'tokenCandidates' if 'const tokenCandidates =' in read(path) else 'candidates'
     replace_once(
         path,
-        f"  const {token_candidates} = [file.id_token, metadata?.id_token, attributes?.id_token];\n",
-        f"  const {token_candidates} = [\n"
+        "  const tokenCandidates = [file.id_token, metadata?.id_token, attributes?.id_token];\n",
+        "  const tokenCandidates = [\n"
         "    file,\n"
         "    metadata,\n"
         "    attributes,\n"
@@ -1617,29 +1590,16 @@ def patch_auth_file_connection_test(target: Path) -> None:
 def patch_management_models(target: Path) -> None:
     for relative in ('src/pages/SystemPage.tsx', 'src/features/dashboard/hooks/useDashboardOverview.ts'):
         path = target / relative
-        source = read(path)
-        hook = 'useApiKeyForModels' if 'useApiKeyForModels }' in source else 'useApiKeysForModels'
-        replace_once(path, f"import {{ {hook} }} from '@/hooks/useApiKeysForModels';\n",
+        replace_once(path, "import { useApiKeyForModels } from '@/hooks/useApiKeysForModels';\n",
                      "import { useManagementModelsStore } from '@/pro/system/useManagementModelsStore';\n")
         source = read(path)
         source = source.replace('  useModelsStore,\n', '').replace(', useModelsStore }', ' }')
         source = source.replace('useModelsStore((state)', 'useManagementModelsStore((state)')
-        for line in (
-            '  const resolveApiKeysForModels = useApiKeysForModels();\n',
-            '  const resolveApiKey = useApiKeyForModels();\n',
-            '      const apiKeys = await resolveApiKeysForModels({ force: forceRefresh });\n',
-            '      const apiKeys = await resolveApiKeysForModels();\n',
-            '      const primaryKey = apiKeys[0];\n',
-        ):
-            source = source.replace(line, '')
-        for api_base, key in (('auth.apiBase', 'primaryKey'), ('auth.apiBase', 'resolveApiKey'),
-                              ('apiBase', 'resolveApiKey')):
-            source = source.replace(f'fetchModelsFromStore({api_base}, {key}, forceRefresh)',
-                                    f'fetchModelsFromStore({api_base}, forceRefresh)')
-        for old in ('apiKeys[0]', 'resolveApiKey'):
-            source = source.replace(f'fetchModelsFromStore(apiBase, {old})', 'fetchModelsFromStore(apiBase)')
-        for old in ('resolveApiKeysForModels', 'resolveApiKey'):
-            source = source.replace(f'apiBase, {old}, fetchModelsFromStore', 'apiBase, fetchModelsFromStore')
+        source = source.replace('  const resolveApiKey = useApiKeyForModels();\n', '')
+        source = source.replace('fetchModelsFromStore(apiBase, resolveApiKey, forceRefresh)',
+                                'fetchModelsFromStore(apiBase, forceRefresh)')
+        source = source.replace('fetchModelsFromStore(apiBase, resolveApiKey)', 'fetchModelsFromStore(apiBase)')
+        source = source.replace('apiBase, resolveApiKey, fetchModelsFromStore', 'apiBase, fetchModelsFromStore')
         if 'resolveApiKey' in source:
             raise RuntimeError(f'Unexpected API-key model lookup in {path}')
         write(path, source)
@@ -1656,45 +1616,19 @@ def patch_management_models(target: Path) -> None:
 
 def patch_management_update_check(target: Path) -> None:
     page_path = target / 'src/pages/SystemPage.tsx'
-    if '<section className={styles.panorama} data-reveal>' in read(page_path):
-        # Keep the native version button (including its multi-tap action) and API check.
-        insert_once(
-            page_path,
-            "from '@/services/api';\n",
-            "from '@/services/api';\n"
-            "import { ManagementUpdateButton } from '@/pro/system/ManagementVersionTileExtension';\n",
-            "ManagementUpdateButton } from '@/pro/system/ManagementVersionTileExtension'",
-        )
-        replace_once(
-            page_path,
-            "            <strong>{buildTime}</strong>\n          </div>\n        </div>\n      </section>",
-            "            <strong>{buildTime}</strong>\n          </div>\n        </div>\n"
-            "        <ManagementUpdateButton standalone />\n      </section>",
-        )
-        return
+    # Keep the native version button (including its multi-tap action) and API check.
     insert_once(
         page_path,
         "from '@/services/api';\n",
         "from '@/services/api';\n"
-        "import { ManagementVersionTileExtension } from '@/pro/system/ManagementVersionTileExtension';\n",
-        "ManagementVersionTileExtension } from '@/pro/system/ManagementVersionTileExtension'",
+        "import { ManagementUpdateButton } from '@/pro/system/ManagementUpdateButton';\n",
+        "ManagementUpdateButton } from '@/pro/system/ManagementUpdateButton'",
     )
     replace_once(
         page_path,
-        "            <button\n"
-        "              type=\"button\"\n"
-        "              className={`${styles.infoTile} ${styles.tapTile}`}\n"
-        "              onClick={handleInfoVersionTap}\n"
-        "            >\n"
-        "              <div className={styles.tileHeader}>\n"
-        "                <div className={styles.tileLabel}>{t('footer.version')}</div>\n"
-        "              </div>\n"
-        "              <div className={styles.tileValue}>{appVersion}</div>\n"
-        "            </button>\n",
-        "            <ManagementVersionTileExtension\n"
-        "              appVersion={appVersion}\n"
-        "              onVersionTap={handleInfoVersionTap}\n"
-        "            />\n",
+        "            <strong>{buildTime}</strong>\n          </div>\n        </div>\n      </section>",
+        "            <strong>{buildTime}</strong>\n          </div>\n        </div>\n"
+        "        <ManagementUpdateButton />\n      </section>",
     )
 
 
@@ -2047,86 +1981,59 @@ def patch_quota_page_latest(target: Path) -> None:
         '  const tabCounts = useMemo(() => buildTabCounts(entries), [entries]);',
         '  const tabCounts = useMemo(() => buildTabCounts(searchedEntries), [searchedEntries]);',
     )
-    if 'filterEntriesBySearch(filterEntriesByTab(entries, tab), search)' in read(path):
-        text = read(path)
-        if text.count('  filterEntriesBySearch,\n') != 1:
+    search_import = '  filterEntriesBySearch,\n'
+    text = read(path)
+    if search_import in text:
+        if text.count(search_import) != 1:
             raise RuntimeError(f'Expected one quota search import in {path}')
-        write(path, text.replace('  filterEntriesBySearch,\n', '', 1))
-        replace_once(
-            path,
-            '  const filteredEntries = useMemo(\n'
-            '    () => filterEntriesBySearch(filterEntriesByTab(entries, tab), search),\n'
-            '    [entries, tab, search]\n'
-            '  );',
-            '  const filteredEntries = useMemo(() => filterEntriesByTab(entries, tab), [entries, tab]);',
-        )
+        write(path, text.replace(search_import, '', 1))
     replace_once(
         path,
-        '  const filteredEntries = useMemo(() => filterEntriesByTab(entries, tab), [entries, tab]);',
+        '  const filteredEntries = useMemo(\n'
+        '    () => filterEntriesBySearch(filterEntriesByTab(entries, tab), search),\n'
+        '    [entries, tab, search]\n'
+        '  );',
         '  const filteredEntries = useMemo(() => filterEntriesByTab(searchedEntries, tab), [searchedEntries, tab]);',
     )
 
 
 def patch_quota_cards_latest(target: Path) -> None:
-    renderers = (
-        ('src/features/quota/components/QuotaCard.tsx',
-         "import { getQuotaDisplayName } from '@/utils/quota/identity';\n",
-         'quotaClasses', 'status', 'quota.cachedAt', '          '),
-        ('src/features/authFiles/components/AuthFileQuotaSection.tsx',
-         "import { bindQuotaClasses } from '@/features/quota/types';\n",
-         'compactQuotaClasses', 'quotaStatus', "'cachedAt' in quota ? quota.cachedAt : undefined", '        '),
+    card = target / 'src/features/quota/components/QuotaCard.tsx'
+    compact = target / 'src/features/authFiles/components/AuthFileQuotaSection.tsx'
+    card_body = """<adapter.Body
+            quota={quota}
+            classes={quotaClasses}
+            planItems={claudePlanItems}
+            afterPlan={claudeAfterPlan}
+          />"""
+    normal_body = card_body.replace(
+        'afterPlan={claudeAfterPlan}',
+        "afterPlan={entry.type === 'codex' ? codexAfterPlan : claudeAfterPlan}",
     )
-    for relative_path, import_anchor, classes, status, cached_at, indent in renderers:
-        path = target / relative_path
-        source = read(path)
-        if import_anchor not in source and relative_path.endswith('QuotaCard.tsx'):
-            import_anchor = "import { resolveQuotaErrorMessage } from '@/utils/quota';\n"
-        insert_once(path, import_anchor, import_anchor + "import { QuotaCachedTime } from '@/pro/modules/quota';\n", 'import { QuotaCachedTime }')
-        body = f'<adapter.Body quota={{quota}} classes={{{classes}}} />'
-        timestamp = f'<QuotaCachedTime quotaStatus={{{status}}} cachedAt={{{cached_at}}} />'
-        fragment = f'{indent}<>\n{indent}  {body}\n{indent}  {timestamp}\n{indent}</>\n'
-        # v1.26.6 adds Claude plan content to both QuotaCard bodies. Match the
-        # complete known props and branch boundaries, never reconstruct or drop
-        # arbitrary upstream JSX attributes. Keep legacy renderers below.
-        if '<adapter.Body\n' in read(path):
-            after_plan = ('afterPlan={entry.type === \'codex\' ? codexAfterPlan : claudeAfterPlan}'
-                          if relative_path.endswith('QuotaCard.tsx') and 'codexAfterPlan' in read(path)
-                          else 'afterPlan={claudeAfterPlan}')
-            body = ('<adapter.Body\n'
-                    + indent + '  quota={quota}\n'
-                    + indent + f'  classes={{{classes}}}\n'
-                    + indent + '  planItems={claudePlanItems}\n'
-                    + indent + f'  {after_plan}\n'
-                    + indent + '/>')
-            nested_body = body.replace('\n', '\n  ')
-            fragment = f'{indent}<>\n{indent}  {nested_body}\n{indent}  {timestamp}\n{indent}</>\n'
-            retained = 'retainedClaudeUsage' in read(path)
-            branch = ') : quota && !retainedClaudeUsage ? (\n' if retained else ') : quota ? (\n'
-            replace_once(
-                path,
-                branch + indent + body + '\n' + indent[:-2] + ') :',
-                branch + fragment + indent[:-2] + ') :',
-            )
-            if retained:
-                guard = '{retainedClaudeUsage && quota && (\n'
-                retained_body = body.replace(
-                    'afterPlan={entry.type === \'codex\' ? codexAfterPlan : claudeAfterPlan}',
-                    'afterPlan={claudeAfterPlan}',
-                )
-                replace_once(
-                    path,
-                    guard + indent + retained_body + '\n' + indent[:-2] + ')}',
-                    guard + fragment + indent[:-2] + ')}',
-                )
-            continue
-        # Anchor the standalone body, preserving upstream loading/error guards.
-        replace_once(path, f'{indent}{body}\n', fragment)
-        if 'retainedClaudeUsage' in read(path):
-            replace_once(
-                path,
-                f'{{retainedClaudeUsage && quota && {body}}}',
-                '{retainedClaudeUsage && quota && (\n' + fragment + indent[:-2] + ')}',
-            )
+    compact_body = '<adapter.Body quota={quota} classes={compactQuotaClasses} />'
+    for path, anchor, body, retained, timestamp, indent in (
+        (card, "import { getQuotaDisplayName } from '@/utils/quota/identity';\n",
+         normal_body, card_body, '<QuotaCachedTime quotaStatus={status} cachedAt={quota.cachedAt} />', '          '),
+        (compact, "import { bindQuotaClasses } from '@/features/quota/types';\n",
+         compact_body, compact_body,
+         "<QuotaCachedTime quotaStatus={quotaStatus} cachedAt={'cachedAt' in quota ? quota.cachedAt : undefined} />",
+         '        '),
+    ):
+        insert_once(path, anchor, anchor + "import { QuotaCachedTime } from '@/pro/modules/quota';\n",
+                    'import { QuotaCachedTime }')
+
+        def with_time(renderer: str) -> str:
+            nested = renderer.replace('\n', '\n  ')
+            return f'{indent}<>\n{indent}  {nested}\n{indent}  {timestamp}\n{indent}</>\n'
+
+        # The retained slot must keep Claude's own afterPlan even on the full card.
+        branch = ') : quota && !retainedClaudeUsage ? (\n'
+        end = indent[:-2] + ') : !retainedClaudeUsage ? ('
+        replace_once(path, branch + indent + body + '\n' + end, branch + with_time(body) + end)
+        guard = '{retainedClaudeUsage && quota && '
+        close = indent[:-2] + ')}'
+        original = '(\n' + indent + retained + '\n' + close if path == card else retained + '}'
+        replace_once(path, guard + original, guard + '(\n' + with_time(retained) + close)
 
 
 def patch_quota_success_timestamps(target: Path) -> None:
@@ -2236,16 +2143,15 @@ def patch_auth_files_page_search_latest(target: Path) -> None:
         '  }, [loadFiles, loadExcluded, loadModelAlias]);',
         '  }, [ensureQuotaFresh, loadFiles, loadExcluded, loadModelAlias]);',
     )
-    if 'getAuthFileListResults(' in read(path):
-        # v1.29.3 owns provider filtering, native sort and selectable names.
-        replace_once(
-            path,
-            "import { getAuthFileListResults } from '@/features/authFiles/logic';",
-            "import { buildWildcardSearch, getAuthFileListResults, matchesAuthFileSearch } from '@/features/authFiles/logic';",
-        )
-        replace_once(
-            path,
-            """  const { sorted, selectableNames } = useMemo(
+    # v1.29.3 owns provider filtering, native sort and selectable names.
+    replace_once(
+        path,
+        "import { getAuthFileListResults } from '@/features/authFiles/logic';",
+        "import { buildWildcardSearch, getAuthFileListResults, matchesAuthFileSearch } from '@/features/authFiles/logic';",
+    )
+    replace_once(
+        path,
+        """  const { sorted, selectableNames } = useMemo(
     () =>
       getAuthFileListResults(
         filesMatchingStatusFilters,
@@ -2255,7 +2161,7 @@ def patch_auth_files_page_search_latest(target: Path) -> None:
       ),
     [filesMatchingStatusFilters, normalizedFilter, normalizedSearch, sortMode]
   );""",
-            """  const { sorted, selectableNames } = useMemo(() => {
+        """  const { sorted, selectableNames } = useMemo(() => {
     const wildcard = buildWildcardSearch(normalizedSearch);
     const matches = normalizedSearch
       ? filesMatchingStatusFilters.filter((file) =>
@@ -2267,17 +2173,6 @@ def patch_auth_files_page_search_latest(target: Path) -> None:
       customSort ? sortFilesWithQuota(matches) : matches, normalizedFilter, '', effectiveSortMode
     );
   }, [filesMatchingStatusFilters, normalizedFilter, normalizedSearch, effectiveSortMode, matchesQuotaMetadata, sortFilesWithQuota]);""",
-        )
-        return
-    replace_once(
-        path,
-        '        return matchType && matchesAuthFileSearch(item, normalizedSearch, wildcardSearch);',
-        '        return matchType && (\n          matchesAuthFileSearch(item, normalizedSearch, wildcardSearch) ||\n          matchesQuotaMetadata(item)\n        );',
-    )
-    replace_once(
-        path,
-        '[filesMatchingStatusFilters, normalizedFilter, normalizedSearch, wildcardSearch]',
-        '[filesMatchingStatusFilters, matchesQuotaMetadata, normalizedFilter, normalizedSearch, wildcardSearch]',
     )
 
 
@@ -2285,31 +2180,62 @@ def patch_auth_files_page_sorting_latest(target: Path) -> None:
     page_path = target / 'src/features/authFiles/AuthFilesPage.tsx'
     ui_state_path = target / 'src/features/authFiles/uiState.ts'
     replace_once(ui_state_path, "export const AUTH_FILES_SORT_MODES = ['default', 'az', 'priority'] as const;", "export const AUTH_FILES_SORT_MODES = ['default', 'az', 'priority', 'plan', 'quota'] as const;")
-    if 'getAuthFileListResults(' not in read(page_path):
-        remove_once(
-            page_path,
-            "  sortAuthFiles,\n",
-            'sortFilesWithQuota(filtered)',
-        )
-    replace_once(
-        page_path,
-        "  const sortOptions = useMemo(\n"
-        "    () => [\n"
-        "      { value: 'default', label: t('auth_files.sort_default') },\n"
-        "      { value: 'az', label: t('auth_files.sort_az') },\n"
-        "      { value: 'priority', label: t('auth_files.sort_priority') },\n"
-        "    ],\n"
-        "    [t]\n"
-        "  );\n",
-        "  const sortOptions = quotaSortOptions;\n",
-    )
-    if 'getAuthFileListResults(' not in read(page_path):
-        replace_once(
-            page_path,
-            '  const sorted = useMemo(() => sortAuthFiles(filtered, sortMode), [filtered, sortMode]);\n',
-            '  const sorted = useMemo(() => sortFilesWithQuota(filtered), [filtered, sortFilesWithQuota]);\n',
-        )
+    # Only extend the native sorting menu, even if other option lists use [t].
+    source = read(page_path)
+    start = source.find('  const sortOptions = useMemo(')
+    end = source.find('\n  );', start)
+    if start < 0 or end < 0:
+        raise RuntimeError(f'Expected native sort options in {page_path}')
+    block = source[start:end]
+    if '...quotaSortOptions,' not in block:
+        tail = '    ],\n    [t]'
+        if not block.endswith(tail):
+            raise RuntimeError(f'Unexpected native sort options in {page_path}')
+        write(page_path, source[:end-len(tail)] +
+              '      ...quotaSortOptions,\n    ],\n    [t, quotaSortOptions]' + source[end:])
     replace_once(page_path, '          sortMode={sortMode}\n', '          sortMode={effectiveSortMode}\n')
+
+
+def patch_management_diagnostics(target: Path) -> None:
+    # No location lookup is needed if the session cannot be restored.
+    replace_once(target / 'src/stores/useAuthStore.ts',
+                 '        const base = apiBase || detectApiBaseFromLocation();',
+                 """        if (!wasLoggedIn || !managementKey) return false;
+        const base = apiBase || detectApiBaseFromLocation();""")
+
+    vite = target / 'vite.config.ts'
+    for name in ('package.json', './src'):
+        replace_once(vite, f"path.resolve(__dirname, '{name}')",
+                     f"path.resolve(import.meta.dirname, '{name}')")
+
+    discovery = target / 'src/features/providers/sheets/forms/useModelDiscovery.ts'
+    replace_once(discovery, """  const reset = useCallback(() => {
+    revision.current++;
+    setState(idle);
+  }, []);""", """  const invalidate = useCallback(() => {
+    revision.current++;
+  }, []);
+
+  const reset = useCallback(() => {
+    invalidate();
+    setState(idle);
+  }, [invalidate]);""")
+    replace_once(discovery, """    reset();
+    return () => {
+      revision.current++;
+    };
+  }, [inputSignature, reset]);""", """    reset();
+    return invalidate;
+  }, [inputSignature, reset, invalidate]);""")
+
+    visual = target / 'src/hooks/useVisualConfig.ts'
+    anchor = "import { readConfigBoolean } from '@/features/config/visualConfigBoolean';"
+    replace_once(visual, anchor,
+                 anchor + "\nimport { hasComplexReplacementKey, visualYamlRecords } from '@/pro/shared/visualYamlRecords';")
+    replace_once(visual, '  const parsedRaw: unknown = document.toJS() || {};',
+                 '''  const parsedRaw: unknown = hasComplexReplacementKey(document)
+    ? visualYamlRecords(document.toJS({ mapAsMap: true }))
+    : document.toJS() || {};''')
 
 
 def main() -> None:
@@ -2353,6 +2279,7 @@ def main() -> None:
     patch_api_client_management_namespace(target)
     patch_supporting_api_and_types(target)
     patch_locales(target)
+    patch_management_diagnostics(target)
     flush_writes()
     print(f'OK: CPA-Management customization applied to {target}')
 

@@ -17,6 +17,7 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 NATIVE_BODY = '''\tif result.AuthID == "" {
 \t\treturn false
 \t}
+\tsnapshot, _ := ctx.Value(streamResultSnapshotKey{}).(*streamResultSnapshot)
 \tif m != nil {
 \t\tif policy := m.ResultPolicy(); policy != nil {
 \t\t\tresult = policy.ApplyResultPolicy(ctx, result)
@@ -26,7 +27,7 @@ NATIVE_BODY = '''\tif result.AuthID == "" {
 \t\t}
 \t}
 \tmodelKey := canonicalModelKey(result.Model)
-\trejectsToken := !result.Success && (result.Error == nil || result.Error.Code != ErrorCodeForceCooldown) && !shouldSkipCredentialCooldown(result.Error) && (statusCodeFromResult(result.Error) == http.StatusUnauthorized || isUnauthorizedError(result.Error))
+\trejectsToken := rejectsAccessToken(result)
 
 \treleaseMutation := m.lockAuthMutation(result.AuthID)
 \tdefer releaseMutation()
@@ -43,11 +44,6 @@ NATIVE_BODY = '''\tif result.AuthID == "" {
 }
 '''
 NATIVE = NATIVE_HEADER + NATIVE_BODY
-NATIVE_819 = NATIVE.replace(
-    'result.Error.Code != ErrorCodeForceCooldown)',
-    '(result.Error.Code != ErrorCodeForceCooldown && result.Error.Code != ErrorCodeAlternateTokenUnauthorized '
-    '&& result.Error.Code != ErrorCodeTerminalUnauthorized && result.Error.Code != antigravityTerminalOAuthGrantCode))',
-)
 LEGACY = '''// MarkResult records an execution result and notifies hooks.
 func (m *Manager) MarkResult(ctx context.Context, result Result) {
 ''' + NATIVE_BODY.replace('return false', 'return').replace('\treturn appliedVerification\n', '')
@@ -80,42 +76,32 @@ class PinnedResultPatchContractTest(unittest.TestCase):
         return pending.get(path, source)
 
     def test_native_verification_return_and_wrapper_are_preserved(self):
-        for source in (NATIVE, NATIVE_819):
-            with self.subTest(v819=source == NATIVE_819):
-                patched = self.replay(source)
-                self.assertIn(NATIVE_HEADER, patched)
-                self.assertIn('\treturn appliedVerification\n', patched)
-                self.assertNotIn('return authSnapshot != nil', patched)
-                self.assertEqual(patched.count('func (m *Manager) MarkResult('), 1)
-                self.assertEqual(patched.count('func (m *Manager) markResult('), 1)
-                self.assertEqual(self.replay(patched), patched)
+        source = NATIVE
+        patched = self.replay(source)
+        self.assertIn(NATIVE_HEADER, patched)
+        self.assertIn('\treturn appliedVerification\n', patched)
+        self.assertNotIn('return authSnapshot != nil', patched)
+        self.assertEqual(patched.count('func (m *Manager) MarkResult('), 1)
+        self.assertEqual(patched.count('func (m *Manager) markResult('), 1)
+        self.assertEqual(self.replay(patched), patched)
 
     def test_native_token_rejection_exclusions_are_preserved(self):
-        for source in (NATIVE, NATIVE_819):
-            with self.subTest(v819=source == NATIVE_819):
-                expression = next(line for line in source.splitlines() if line.startswith('\trejectsToken := '))
-                patched = self.replay(source)
-                self.assertEqual([line for line in patched.splitlines() if line.startswith('\trejectsToken := ')], [expression])
-                self.assertLess(patched.index(expression), patched.index('if !pinnedResultIdentityMatches('))
+        source = NATIVE
+        expression = '\trejectsToken := rejectsAccessToken(result)'
+        patched = self.replay(source)
+        self.assertEqual([line for line in patched.splitlines() if line.startswith('\trejectsToken := ')], [expression])
+        self.assertLess(patched.index(expression), patched.index('if !pinnedResultIdentityMatches('))
 
     def test_capture_precedes_policy_and_commit_follows_locked_snapshot(self):
-        for source in (NATIVE, NATIVE_819, LEGACY):
-            with self.subTest(native=source == NATIVE):
-                patched = self.replay(source)
-                self.assertLess(patched.index('capturePinnedResultBinding(result)'), patched.index('policy.ApplyResultPolicy(ctx, result)'))
-                self.assertLess(patched.index('pinnedCommit, ctx := takePinnedResultCommit(ctx)'), patched.index('policy.ApplyResultPolicy(ctx, result)'))
-                self.assertLess(patched.index('policy.ApplyResultPolicy(ctx, result)'), patched.index('if !pinnedBinding.matches(result)'))
-                self.assertLess(patched.index('m.mu.Lock()'), patched.index('if !pinnedResultIdentityMatches(result, m.auths[result.AuthID])'))
-                self.assertLess(patched.index('if !pinnedResultIdentityMatches(result, m.auths[result.AuthID])'), patched.index('if auth, ok := m.auths[result.AuthID]'))
-                self.assertLess(patched.index('authSnapshot = auth.Clone()'), patched.index('markPinnedResultCommitted(pinnedCommit, result)'))
-                self.assertLess(patched.index('markPinnedResultCommitted(pinnedCommit, result)'), patched.rindex('m.mu.Unlock()'))
-
-    def test_legacy_void_result_stays_void(self):
-        patched = self.replay(LEGACY)
-        self.assertNotIn('return false', patched)
-        self.assertNotIn('func (m *Manager) markResult(', patched)
-        self.assertEqual(patched.count('func (m *Manager) MarkResult('), 1)
-        self.assertEqual(self.replay(patched), patched)
+        source = NATIVE
+        patched = self.replay(source)
+        self.assertLess(patched.index('capturePinnedResultBinding(result)'), patched.index('policy.ApplyResultPolicy(ctx, result)'))
+        self.assertLess(patched.index('pinnedCommit, ctx := takePinnedResultCommit(ctx)'), patched.index('policy.ApplyResultPolicy(ctx, result)'))
+        self.assertLess(patched.index('policy.ApplyResultPolicy(ctx, result)'), patched.index('if !pinnedBinding.matches(result)'))
+        self.assertLess(patched.index('m.mu.Lock()'), patched.index('if !pinnedResultIdentityMatches(result, m.auths[result.AuthID])'))
+        self.assertLess(patched.index('if !pinnedResultIdentityMatches(result, m.auths[result.AuthID])'), patched.index('if auth, ok := m.auths[result.AuthID]'))
+        self.assertLess(patched.index('authSnapshot = auth.Clone()'), patched.index('markPinnedResultCommitted(pinnedCommit, result)'))
+        self.assertLess(patched.index('markPinnedResultCommitted(pinnedCommit, result)'), patched.rindex('m.mu.Unlock()'))
 
     def test_unknown_or_duplicated_native_layout_fails(self):
         for source in ('', NATIVE + NATIVE,
@@ -123,8 +109,7 @@ class PinnedResultPatchContractTest(unittest.TestCase):
                        NATIVE.replace('authSnapshot = auth.Clone()', 'authSnapshot = anotherAuth.Clone()'),
                        NATIVE.replace('\tdefer releaseMutation()\n', ''),
                        NATIVE.replace('\tmodelKey := canonicalModelKey(result.Model)\n', ''),
-                       NATIVE_819.replace(' && result.Error.Code != ErrorCodeAlternateTokenUnauthorized', ''),
-                       NATIVE_819.replace(' && result.Error.Code != antigravityTerminalOAuthGrantCode', '')):
+                       LEGACY, NATIVE.replace('rejectsAccessToken(result)', 'false')):
             with self.subTest(source=source[:60]):
                 with self.assertRaises(SystemExit):
                     self.replay(source)

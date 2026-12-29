@@ -45,6 +45,7 @@ STREAM_SETUP = '''\t\tvar cancelAttempt context.CancelFunc
 \t\t\t}
 \t\t\tvar attemptCtx context.Context
 \t\t\tattemptCtx, cancelAttempt = context.WithCancel(parent)
+\t\t\tattemptCtx = pluginwire.WithAttempt(attemptCtx)
 \t\t\tattemptCtx = m.withExecutionAuthRefresh(attemptCtx, executionAuthRefreshOptions{
 \t\t\t\tephemeral: ephemeralResult,
 \t\t\t\tonAuthUpdated: func(updated *Auth) {
@@ -109,19 +110,6 @@ class AuthAttemptPatchContractTest(unittest.TestCase):
         exec(self.operation, env)
         return pending.get(path, source)
 
-    def test_direct_layout_keeps_calls_and_auth_refresh(self):
-        source = upstream(guarded=False)
-        patched = self.replay(source)
-        self.assertEqual(patched.count('coreusage.NextAttemptContext(execCtx)'), 2)
-        for method in ('Execute', 'CountTokens'):
-            self.assertIn(
-                '\t\t\texecCtx = coreusage.NextAttemptContext(execCtx)\n'
-                f'\t\t\tresp, errExec := executor.{method}(execCtx, auth, execReq, execOpts)\n'
-                '\t\t\tsyncActiveAuth()\n', patched,
-            )
-        self.assertEqual(patched.replace('\t\t\texecCtx = coreusage.NextAttemptContext(execCtx)\n', ''), source)
-        self.assertEqual(self.replay(patched), patched)
-
     def test_route_failure_guard_allocates_attempt_only_when_executor_runs(self):
         source = upstream(guarded=True)
         patched = self.replay(source)
@@ -143,7 +131,7 @@ class AuthAttemptPatchContractTest(unittest.TestCase):
         guarded = upstream(guarded=True)
         patched = self.replay(guarded)
         for source in (
-            '', direct + direct, guarded + guarded, direct + guarded,
+            '', direct, direct + direct, guarded + guarded, direct + guarded,
             patched + patched, patched + guarded,
             guarded.replace('if errExec == nil {', 'if errIntercept == nil {'),
             guarded.replace('\t\t\tsyncActiveAuth()\n', ''),
@@ -160,7 +148,7 @@ class AuthStreamAttemptPatchContractTest(unittest.TestCase):
     def setUp(self):
         tree = ast.parse(PATCHER.read_text())
         start = next(i for i, node in enumerate(tree.body) if isinstance(node, ast.Assign)
-                     and any(isinstance(target, ast.Name) and target.id == 'direct_stream_attempt' for target in node.targets))
+                     and any(isinstance(target, ast.Name) and target.id == 'guarded_stream_attempt' for target in node.targets))
         end = next(i for i, node in enumerate(tree.body[start:], start)
                    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
                    and isinstance(node.value.func, ast.Name) and node.value.func.id == 'replace_all_exact') + 1
@@ -181,28 +169,20 @@ class AuthStreamAttemptPatchContractTest(unittest.TestCase):
         exec(self.operation, env)
         return pending.get(path, source)
 
-    def test_direct_layout_keeps_all_three_attempts(self):
-        source = stream_upstream(guarded=False)
-        patched = self.replay(source)
-        self.assertEqual(patched.count('context.WithCancel(coreusage.NextAttemptContext(parent))'), 1)
-        self.assertEqual(patched.replace('coreusage.NextAttemptContext(parent)', 'parent'), source)
-        self.assertEqual(self.queued, [])
-        self.assertEqual(self.replay(patched), patched)
-
     def test_guarded_layout_preserves_cancel_refresh_and_retry_contexts(self):
         conditional_counter = ('\t\t\tif errIntercept == nil {\n'
-                               '\t\t\t\tparent = coreusage.NextAttemptContext(parent)\n'
+                               '\t\t\t\tif _, ok := coreusage.AttemptIndexFromContext(parent); !ok {\n'
+                               '\t\t\t\t\tparent = coreusage.NextAttemptContext(parent)\n'
+                               '\t\t\t\t}\n'
                                '\t\t\t}\n')
-        for timed in (False, True):
-            with self.subTest(timed=timed):
-                source = stream_upstream(guarded=True, timed=timed)
-                patched = self.replay(source)
-                self.assertEqual(patched.count(conditional_counter), 1)
-                self.assertLess(patched.index(conditional_counter), patched.index('context.WithCancel(parent)'))
-                self.assertLess(patched.index('context.WithCancel(parent)'), patched.index('m.withExecutionAuthRefresh('))
-                self.assertEqual(patched.replace(conditional_counter, ''), source)
-                self.assertEqual(self.queued, ['sdk/cliproxy/auth/conductor_route_attempt_pro_test.go'])
-                self.assertEqual(self.replay(patched), patched)
+        source = stream_upstream(guarded=True, timed=True)
+        patched = self.replay(source)
+        self.assertEqual(patched.count(conditional_counter), 1)
+        self.assertLess(patched.index(conditional_counter), patched.index('context.WithCancel(parent)'))
+        self.assertLess(patched.index('context.WithCancel(parent)'), patched.index('m.withExecutionAuthRefresh('))
+        self.assertEqual(patched.replace(conditional_counter, ''), source)
+        self.assertEqual(self.queued, ['sdk/cliproxy/auth/conductor_route_attempt_pro_test.go'])
+        self.assertEqual(self.replay(patched), patched)
 
     def test_inconsistent_stream_attempt_timing_fails(self):
         timed = stream_upstream(guarded=True, timed=True)
@@ -220,13 +200,13 @@ class AuthStreamAttemptPatchContractTest(unittest.TestCase):
 
     def test_unknown_partial_or_extra_stream_attempt_fails(self):
         direct = stream_upstream(guarded=False)
-        guarded = stream_upstream(guarded=True)
+        guarded = stream_upstream(guarded=True, timed=True)
         for source in (
-            '', direct + guarded, guarded + guarded,
+            '', direct, stream_upstream(guarded=True), direct + guarded, guarded + guarded,
             guarded.replace('errStream := errIntercept', 'errStream := anotherError'),
             guarded.replace('m.withExecutionAuthRefresh(', 'm.unknownRefresh('),
             guarded.replace('context.WithCancel(parent)', 'context.WithCancel(coreusage.NextAttemptContext(parent))'),
-            guarded.replace(STREAM_RETRIES, ''),
+            guarded.replace('pluginwire.WithAttempt', 'unknownMarker'),
             guarded + '\t\tattemptCtx = startAttempt(execCtx)\n',
             guarded + '\t\t_, _ = executor.ExecuteStream(attemptCtx, auth, execReq, execOpts)\n',
         ):

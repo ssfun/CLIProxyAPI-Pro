@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Run against a clean upstream v1.27.2 checkout; logs and hashes are the artifact.
+# Run against a clean upstream v1.29.9 checkout; logs and hashes are the artifact.
 invocation=("$0" "$@")
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 target=${1:?usage: run.sh UPSTREAM_CHECKOUT [ARTIFACT_DIR]}
@@ -9,7 +9,7 @@ mkdir -p "$artifact"
 target=$(cd "$target" && pwd)
 artifact=$(cd "$artifact" && pwd)
 test -z "$(git -C "$target" status --porcelain)"
-expected=f154fa9380825c4fe94bc577a9abaa7e505f8875
+expected=98adea3111c90721ad458d7c9b547376e2829b9e
 test "$(git -C "$target" rev-parse HEAD)" = "$expected"
 provenance="$repo/e2e/connection-revision/provenance.py"
 python3 "$provenance" capture "$artifact" "$repo" "$target" "${invocation[@]}"
@@ -35,7 +35,7 @@ run bun install --frozen-lockfile --cache-dir /tmp/bun-cache-management-revision
 run bun test tests/apiClientConnectionIsolation.test.ts tests/proManagementTransport.test.ts tests/clientRequestMetadata.test.ts 2>&1 | tee "$artifact/transport.log"
 run bun test --preload ./tests/disableAbortSignalAny.ts tests/apiClientConnectionIsolation.test.ts 2>&1 | tee "$artifact/signal-fallback.log"
 run bun run test 2>&1 | tee "$artifact/all-tests.log"
-run bun run lint 2>&1 | tee "$artifact/lint.log"
+run bun run lint --max-warnings=0 2>&1 | tee "$artifact/lint.log"
 run bun run type-check 2>&1 | tee "$artifact/type-check.log"
 run bun run build 2>&1 | tee "$artifact/build.log"
 run shasum -a 256 src/services/api/client.ts dist/index.html > "$artifact/SHA256SUMS"

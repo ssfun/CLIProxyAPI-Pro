@@ -11,25 +11,16 @@ CUSTOMIZATIONS = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CUSTOMIZATIONS)
 
 
-AUTH_FILES_PAGE_SOURCE = """import { useAuthStore, useNotificationStore, useThemeStore } from '@/stores';
-
-export function AuthFilesPage() {
-  const statusBarCache = useAuthFilesStatusBarCache(files);
-  const filtered = useMemo(
-    () => filesMatchingStatusFilters.filter((item) => {
-        const matchType = !normalizedFilter || normalizeProviderKey(item.type) === normalizedFilter;
-        return matchType && matchesAuthFileSearch(item, normalizedSearch, wildcardSearch);
-      }),
-    [filesMatchingStatusFilters, normalizedFilter, normalizedSearch, wildcardSearch]
-  );
-}
-"""
-
-QUOTA_PAGE_SOURCE = """import { EmptyState } from '@/components/ui/EmptyState';
+QUOTA_PAGE_SOURCE = """import { Input } from '@/components/ui/Input';
+import {
+  filterEntriesBySearch,
+} from './logic';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { readQuotaUiState, writeQuotaUiState } from './uiState';
 
 export function QuotaPage() {
   const { t } = useTranslation();
+  const [search, setSearch] = useState('');
   useEffect(() => {
     void loadFiles();
     return () => {
@@ -63,7 +54,10 @@ export function QuotaPage() {
 
   const entries = useMemo(() => classifyQuotaFiles(files), [files]);
   const tabCounts = useMemo(() => buildTabCounts(entries), [entries]);
-  const filteredEntries = useMemo(() => filterEntriesByTab(entries, tab), [entries, tab]);
+  const filteredEntries = useMemo(
+    () => filterEntriesBySearch(filterEntriesByTab(entries, tab), search),
+    [entries, tab, search]
+  );
   const sortedEntries = useMemo(
     () => sortQuotaEntries(filteredEntries, sortMode, resolveNextRecovery),
     [filteredEntries, sortMode, resolveNextRecovery]
@@ -99,8 +93,8 @@ class QuotaSearchCustomizationTest(unittest.TestCase):
         self.assertIn('const quotaSearchStore = useMemo(', hook)
         self.assertIn('state.geminiCliQuota', hook)
         self.assertIn('matchesQuotaSearch(buildQuotaSearchValues(file, quotaSearchStore, t)', hook)
-        self.assertIn('matchesQuotaMetadata(item)', customizer)
-        self.assertIn('matchesQuotaMetadata, normalizedFilter', customizer)
+        self.assertIn('matchesQuotaMetadata(file)', customizer)
+        self.assertIn('matchesQuotaMetadata, sortFilesWithQuota', customizer)
 
     def test_quota_page_search_preserves_upstream_sort_pipeline(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -133,15 +127,7 @@ class QuotaSearchCustomizationTest(unittest.TestCase):
             self.assertEqual(page, page_path.read_text())
 
     def test_quota_page_reuses_upstream_search_control_and_state(self) -> None:
-        source = QUOTA_PAGE_SOURCE.replace(
-            "import { EmptyState }", "import { Input } from '@/components/ui/Input';\nimport {\n  filterEntriesBySearch,\n} from './logic';\nimport { EmptyState }"
-        ).replace(
-            "  const { t } = useTranslation();",
-            "  const { t } = useTranslation();\n  const [search, setSearch] = useState('');",
-        ).replace(
-            '  const filteredEntries = useMemo(() => filterEntriesByTab(entries, tab), [entries, tab]);',
-            '  const filteredEntries = useMemo(\n    () => filterEntriesBySearch(filterEntriesByTab(entries, tab), search),\n    [entries, tab, search]\n  );',
-        )
+        source = QUOTA_PAGE_SOURCE
         control = '<Input type="search" value={search} onChange={handleSearchChange} aria-label={t(\'quota_management.search_label\')} />'
         source = source.replace('        {error && (', '        ' + control + '\n        {error && (')
         with tempfile.TemporaryDirectory() as temp_dir:

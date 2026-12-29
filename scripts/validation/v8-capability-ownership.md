@@ -11,7 +11,8 @@ The surface manifests list modified upstream files, not all added Pro sources.
 | Usage | Plugin protocol usage parsing and stream merging, Claude nested usage parsing, PublishFailureWithDetail, stream response-model fallback | Speed/pricing metadata, final outcome ordering, independent persistence sink and synchronous policy settlement |
 | Quota | Provider discovery and native plugin dispatch, panic/fuse/HTTP lifecycle | Previous/normalized snapshots, auth-bound context, last-known-good plan, SQLite persistence, legacy adapter, selection and stale-result guards |
 | Management quota | Provider state types and tab order | Persistent card snapshots, including Devin and Meta; these do not automatically add inspection or account-policy support |
-| Codex identity | Persisted subscription plan and token refresh | Cross-provider policy freshness and execution-only overlays |
+| Codex identity | ID-token claims, persisted subscription plan and token refresh | File-list input adaptation, cross-provider policy freshness and execution-only overlays |
+| Plugin installation | Plugin ID validation, versioned file discovery, platform directories and archive installation | Startup selection of enabled, missing plugins, source conflict checks and timeout |
 | Model observation | ResponseModel and stream observer | Final outbound model audit and plugin integration |
 | Request completion | Asynchronous lifecycle notifications | Raw response capture and synchronous quota settlement, which cannot be replaced by an asynchronous notification |
 | Proxy transport | Transport pooling, credential isolation, configuration generations and per-request proxy support | Dynamic proxy selection and runtime-aware transport invalidation |
@@ -36,9 +37,9 @@ condition, not restoration of a retired implementation.
 
 ## Deliberately retained boundaries
 
-- Upstream v8.0.52 owns model-stream startup cancellation, instance isolation,
-  and callback-scope cleanup. The retained guard only closes a registered stream
-  if serializing its RPC response fails; successful RPC return leaves it open.
+- The upstream model-stream bridge owns startup cancellation, instance isolation
+  and callback-scope cleanup. The removed return-value rewrite had no effect on
+  either JSON or binary encoding. Encoding-failure cleanup needs separate evidence.
 - Auth model registration still needs a commit-time fence after asynchronous
   discovery; a pre-work generation check is insufficient.
 - Standard HTTP, image and WebSocket handshake Retry-After handling is upstream-owned.
