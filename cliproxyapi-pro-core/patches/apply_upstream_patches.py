@@ -528,12 +528,13 @@ replace_once(
 file_token_store = ROOT / 'sdk/auth/filestore.go'
 insert_before(
     file_token_store,
-    '\tcliproxyauth.ApplyCustomHeadersFromMetadata(auth)\n\treturn []*cliproxyauth.Auth{auth}, nil',
-    '''	// Classify native xAI credential files the same way as the file watcher.
+    # Match only the top-level native path, leaving the plugin loop and Codex baseline intact.
+    '\n\tcliproxyauth.ApplyCustomHeadersFromMetadata(auth)\n',
+    '''
+	// Classify native xAI credential files the same way as the file watcher.
 	if strings.EqualFold(provider, "xai") && auth.AuthKind() != cliproxyauth.AuthKindAPIKey {
 		auth.Attributes[cliproxyauth.AttributeAuthKind] = cliproxyauth.AuthKindOAuth
-	}
-''',
+	}''',
     'auth.Attributes[cliproxyauth.AttributeAuthKind] = cliproxyauth.AuthKindOAuth',
 )
 replace_once(
@@ -6972,18 +6973,16 @@ replace_once(
 ''',
     'authStatsObservedAt = now',
 )
-# Queue the snapshot after markResult releases both locks. v8.1.28 also
-# records upstream success here before updating the scheduler.
-result_unlock = '''\t\t\tcooldownStateChanged = !cooldownStateRecordsEqual(cooldownRecordsBefore, cooldownRecordsAfter)
-\t\t}
-\t}
-\tm.mu.Unlock()
-\treleaseMutation()
-'''
+# Queue the snapshot after both locks are released, independent of how
+# markResult computes cooldown changes while holding them.
+result_unlock = '\tm.mu.Unlock()\n\treleaseMutation()\n'
+result_next = '\tif authSnapshot != nil && !result.stateOnly && result.Success {\n'
+if result_unlock + result_next not in read(auth_conductor):
+    result_next = '\tif m.scheduler != nil && authSnapshot != nil {\n'
 replace_once(
     auth_conductor,
-    result_unlock,
-    result_unlock + '\tqueueAuthRuntimeStats(authSnapshot, authStatsObservedAt)\n',
+    result_unlock + result_next,
+    result_unlock + '\tqueueAuthRuntimeStats(authSnapshot, authStatsObservedAt)\n' + result_next,
     'queueAuthRuntimeStats(authSnapshot, authStatsObservedAt)',
 )
 # Preserve upstream's credential-wide refresh after an unauthorized response.
@@ -7042,6 +7041,33 @@ replace_once(
 )
 
 auth_conductor = ROOT / 'sdk/cliproxy/auth/conductor_selection.go'
+# v8.1.40 explicitly bypasses pool cooldown for request-scoped 429s.
+# Use the native empty deadline so Pro's generic RetryAfter fallback cannot
+# revive a per-credential hint. Mid-stream errors bypass reconciliation.
+if 'func (m *Manager) reconcilePoolCooldownTerminalErrorAt(' in read(auth_conductor):
+    replace_once(
+        auth_conductor,
+        '''		if shouldSkipCredentialCooldown(res.Error) {
+			return err
+		}
+''',
+        '''		if shouldSkipCredentialCooldown(res.Error) {
+			if IsRequestScopedFeedback(res.Error) {
+				return &poolRetryAfterError{cause: err}
+			}
+			return err
+		}
+''',
+    )
+    reconcile_stream = '\t\t\t\t\tchunk.Err = m.ReconcilePoolCooldownTerminalError(ctx, poolProviders, poolModel, opts, active.ID, chunk.Err)\n'
+    replace_once(
+        auth_conductor_stream,
+        reconcile_stream + '\t\t\t\t}\n',
+        reconcile_stream + '''				} else if !m.HomeEnabled() && IsRequestScopedFeedback(result.Error) && statusCodeFromError(chunk.Err) == http.StatusTooManyRequests {
+					chunk.Err = &poolRetryAfterError{cause: chunk.Err}
+				}
+''',
+    )
 replace_once(
     auth_conductor,
     '''func (m *Manager) snapshotAuths() []*Auth {
