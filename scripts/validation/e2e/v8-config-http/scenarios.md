@@ -20,6 +20,11 @@ The failure cases covered are:
    advancing the Pro configuration generation. An old session-bound `keyRef`
    must be rejected with HTTP 409 even though the final raw key set again
    equals the initial set.
+6. A file edited after startup contains a collection key in a payload
+   replacement. Verify that an authenticated editor can read the original,
+   replace or delete the list, and re-read the result. Preserve the stream
+   suffix and archive the external definition. Refuse unrelated writes,
+   shared anchors, malformed updates and invalid trailing documents.
 
 Run all scenarios after building the patched upstream tree:
 

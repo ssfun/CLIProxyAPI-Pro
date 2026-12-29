@@ -391,7 +391,59 @@ def scenario_v8_api_key_generation(process, client, assertions):
     return {"initialConfigGeneration": initial_generation, "finalConfigGeneration": final["configGeneration"]}
 
 
+def scenario_repair_replace(process, client, assertions):
+    # Inject the bad on-disk edit after startup. The normal startup parser must
+    # continue rejecting complex keys.
+    prefix = process.config.read_bytes()
+    suffix = b'---\ntail: preserved\n'
+    path = "/v8/management/config"
+    rule = {"models": [{"name": "*"}], "target": {"role": "user", "positions": [1]},
+            "replacements": [{"hello": "world"}]}
+    patch = {"requests": {"payload": {"replace": [rule]}}}
+
+    def broken(entries, extra="", tail=suffix):
+        return prefix + (extra + """requests:
+  payload:
+    replace:
+      - models: [{name: '*'}]
+        target: {role: user, positions: [1]}
+        replacements: """ + entries + "\n").encode() + tail
+
+    def reject(data, method, route, body=None):
+        process.config.write_bytes(data)
+        status, _ = client.request(method, route, body)
+        require(status >= 400, "unsafe repair accepted")
+        require(process.config.read_bytes() == data, "failed repair modified config")
+
+    inline = broken('[{[a,b]: x}]')
+    reject(inline, "PATCH", path, {"server": {"port": 9999}})
+    reject(inline, "DELETE", path + "/requests/payload")
+    reject(inline, "PATCH", path, {"requests": {"payload": {"replace": "invalid"}}})
+    reject(broken('[{[a,b]: x}]', tail=b'---\nbad: *missing\n'), "PATCH", path, patch)
+    reject(broken('*entries', 'entries: &entries [{[a,b]: x}]\nother: *entries\n'), "PATCH", path, patch)
+    reject(broken('[{[a,b]: x}]', 'extra: {[c,d]: y}\n'), "PATCH", path, patch)
+    assertions.append("unrelated operations, invalid drafts, shared anchors and invalid streams leave disk intact")
+
+    for data in (inline, broken('{[a,b]: x}'), broken('*entries', 'entries: &entries [{[a,b]: x}]\n')):
+        process.config.write_bytes(data)
+        require_status(client, "GET", path + ".yaml", 200)
+        require_status(client, "PATCH", path, 200, patch)
+        saved = process.config.read_bytes()
+        require(saved.endswith(suffix), "YAML suffix changed")
+        if b'&entries' in data:
+            require(b'# entries:' in saved, "external anchor was not archived")
+        result = require_status(client, "GET", path + "/requests/payload/replace", 200)
+        require(result == [rule], "repaired list does not match submitted rules")
+    process.config.write_bytes(inline)
+    require_status(client, "DELETE", path + "/requests/payload/replace", 200)
+    require_status(client, "GET", path + "/requests/payload/replace", 404)
+    require(process.config.read_bytes().endswith(suffix), "DELETE changed YAML suffix")
+    assertions.append("explicit replacement and removal preserve other documents and support readback")
+    return {"repaired": 3, "removed": 1}
+
+
 SCENARIOS = {
+    "v8_replace_repair": (v8_config, scenario_repair_replace),
     "legacy_v0_compatibility": (legacy_config, scenario_legacy_v0),
     "v8_management_coexistence": (lambda port, auth: v8_config(port, auth, True), scenario_v8_coexistence),
     "v8_scalar_put_preserves_layout": (v8_config, scenario_v8_scalar_put),

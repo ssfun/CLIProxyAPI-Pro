@@ -288,6 +288,7 @@ new_customization_paths = (
     'internal/config/config_existing_updates.go',
     'internal/config/config_existing_updates_test.go',
     'internal/config/pro_plugin_autoinstall.go',
+    'internal/config/pro_replacement_repair.go',
     'internal/pluginhost/pro_executor_provider.go',
     'internal/pluginhost/gemini_cli_quota_legacy.go',
     'internal/pluginhost/gemini_cli_quota_legacy_test.go',
@@ -375,6 +376,47 @@ queue_go_source('internal/client/codex/live/realtime_usage_pro.go')
 queue_tree(PATCH_SOURCE_DIR / 'internal/pro', ROOT / 'internal/pro')
 queue_tree(PATCH_SOURCE_DIR / 'sdk/proxyutil', ROOT / 'sdk/proxyutil')
 queue_go_source('internal/config/pro_plugin_autoinstall.go')
+queue_go_source('internal/config/pro_replacement_repair.go')
+config_v8 = ROOT / 'internal/api/handlers/management/config_v8.go'
+# Reuse the native raw response, including its exact ETag and server identity.
+replace_once(config_v8,
+    '\tif c.Request.Method == http.MethodGet && yamlRequest && configV8RawYAMLRequested(c) {\n',
+    '\tserveRawYAML := func() {\n')
+replace_once(config_v8, '''	data, commentedSections, err := config.ProjectV8ConfigLayout(onDisk.Bytes())
+	if err != nil {''', '''	readYAML := c.Request.Method == http.MethodGet && yamlRequest
+	if readYAML && configV8RawYAMLRequested(c) {
+		serveRawYAML()
+		return
+	}
+	data, commentedSections, err := config.ProjectV8ConfigLayout(onDisk.Bytes())
+	repairReplace := false
+	if err != nil {
+		path := strings.Trim(c.Param("path"), "/")
+		replace := !yamlRequest && c.Request.Method == http.MethodPatch && path == ""
+		remove := !yamlRequest && c.Request.Method == http.MethodDelete && path == "requests/payload/replace"
+		if readYAML || replace || remove {
+			if baseline := config.ReplacementRepairBaseline(onDisk.Bytes()); baseline != nil {
+				data, commentedSections, err = config.ProjectV8ConfigLayout(baseline)
+				if err == nil && readYAML {
+					serveRawYAML()
+					return
+				}
+				repairReplace = replace
+			}
+		}
+	}
+	if err != nil {''')
+replace_once(config_v8, '''		stripAPIKeysAuthIndexesFromUpdate(parts, update)
+''', '''		if repairReplace {
+			rules := configV8Node(update.Content[0], []string{"requests", "payload", "replace"})
+			if rules == nil || rules.Kind != yaml.SequenceNode {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_config", "message": "replace the invalid payload.replace list first"})
+				return
+			}
+		}
+		stripAPIKeysAuthIndexesFromUpdate(parts, update)
+''')
+
 queue_go_source('internal/cache/bounded_lru_pro.go')
 queue_go_source('internal/pluginhost/pro_executor_provider.go')
 queue_go_source('internal/api/api_key_policy_middleware_test.go')
@@ -7355,6 +7397,7 @@ format_go_writes([
     'internal/api/handlers/management/auth_file_connection_test.go',
     'internal/api/handlers/management/auth_file_metadata.go',
     'internal/api/handlers/management/auth_files_fields.go',
+    'internal/api/handlers/management/config_v8.go',
     'internal/api/handlers/management/auth_files.go',
     'internal/api/handlers/management/handler.go',
     'internal/api/handlers/management/management_panel.go',
@@ -7381,6 +7424,7 @@ format_go_writes([
     'internal/config/config_existing_updates.go',
     'internal/config/config_existing_updates_test.go',
     'internal/config/pro_plugin_autoinstall.go',
+    'internal/config/pro_replacement_repair.go',
     'internal/embeddedusage/facade.go',
     'internal/embeddedusage/internalusage/facade.go',
     'internal/pluginhost/gemini_cli_storage_compat.go',

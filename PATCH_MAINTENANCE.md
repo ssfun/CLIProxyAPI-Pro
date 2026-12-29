@@ -43,6 +43,26 @@ Core 和 Management 生成器各自只适配最新正式发布的源码布局。
 
 Core 验证对 candidate 和 clean baseline 同样应用 `codex_live_media_loopback.patch`：仅将同进程 WebRTC 桥接测试的四个节点限制到回环 ICE 候选，保留真实音频、文本和二进制通道断言；不修改生产网络配置、不跳过测试。上游测试自行隔离主机网络接口后移除该 fixture；补丁漂移必须显式失败。
 
+### Core v8.1.40 and Management v1.29.9 replacement repair
+
+For a running server with an invalid on-disk replacement, the native v8
+projection fails before the update is decoded. Expose the original YAML to
+the authenticated editor. Only a root PATCH supplying the complete replacement
+list or a DELETE of that list may use a temporary empty-list baseline. Keep
+the normal request validation, CAS, file encoding, and stream suffix.
+Archive an unsupported standalone top-level operand anchor as a YAML comment.
+A still-referenced anchor or invalid suffix prevents a write. Startup stays strict.
+
+The editor compares a malformed old list as a nonmatching list and validates
+the corrected draft through the upstream JSON converter. Only unchanged,
+unreferenced external anchor definitions can be omitted from the comparison.
+Retire the adapters when the upstream editor passes `visualConfigRepairSave`
+and the server passes `v8_replace_repair` unaided.
+
+Apply the same test fixtures to clean and candidate Core trees. Retire
+`issue7720_midstream_cancel` once upstream waits for the first delivered chunk,
+and `pluginhost_late_cleanup` once both late-load tests await token removal.
+
 ### Management v1.29.9 diagnostics
 
 Retire each workaround when the corresponding upstream check passes unaided.

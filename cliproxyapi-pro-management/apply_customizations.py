@@ -2231,11 +2231,47 @@ def patch_management_diagnostics(target: Path) -> None:
     visual = target / 'src/hooks/useVisualConfig.ts'
     anchor = "import { readConfigBoolean } from '@/features/config/visualConfigBoolean';"
     replace_once(visual, anchor,
-                 anchor + "\nimport { hasComplexReplacementKey, visualYamlRecords } from '@/pro/shared/visualYamlRecords';")
+                 anchor + "\nimport { hasCollectionKey, visualYamlRecords } from '@/pro/shared/visualYamlRecords';")
     replace_once(visual, '  const parsedRaw: unknown = document.toJS() || {};',
-                 '''  const parsedRaw: unknown = hasComplexReplacementKey(document)
+                 '''  const parsedRaw: unknown = hasCollectionKey(document)
     ? visualYamlRecords(document.toJS({ mapAsMap: true }))
     : document.toJS() || {};''')
+
+    document_hook = target / 'src/features/config/hooks/useConfigDocument.ts'
+    replace_once(document_hook, "import { parse as parseYaml } from 'yaml';",
+                 "import { parse } from 'yaml';\nimport { visualYamlRecords } from '@/pro/shared/visualYamlRecords';")
+    for name in ('yamlContent', 'yaml'):
+        replace_once(document_hook, f'parseYaml(splitConfigStream({name}).first)',
+                     f'visualYamlRecords(parse(splitConfigStream({name}).first, {{ mapAsMap: true }}))')
+
+    patch = target / 'src/services/api/configPatch.ts'
+    anchor = "import { apiClient } from './client';"
+    replace_once(patch, anchor, anchor +
+                 "\nimport { prepareReplacementComparison } from '@/pro/shared/visualYamlRecords';")
+    replace_once(patch, 'function parseConfig(source: string): Record<string, unknown> {',
+                 'function readConfigDocument(source: string) {')
+    replace_once(patch, '  const active = new Set<object>();', '''  return doc;
+}
+
+function parseConfig(doc: ReturnType<typeof readConfigDocument>): Record<string, unknown> {
+  const active = new Set<object>();''')
+    anchor = 'export function buildConfigPatch(beforeYaml: string, afterYaml: string): ConfigPatchPlan {'
+    replace_once(patch, anchor, '''function comparisonRecords(beforeYaml: string, afterYaml: string) {
+  const previous = readConfigDocument(beforeYaml);
+  const next = readConfigDocument(afterYaml);
+  prepareReplacementComparison(previous, next);
+  return [parseConfig(previous), parseConfig(next)] as const;
+}
+
+''' + anchor)
+    replace_once(patch, '''  const before = parseConfig(beforeYaml);
+  const after = parseConfig(afterYaml);''',
+                 '  const [before, after] = comparisonRecords(beforeYaml, afterYaml);')
+    replace_once(patch, '''  const before = parseConfig(beforeYaml);
+  const draft = parseConfig(draftYaml);
+  const latest = parseConfig(latestYaml);''',
+                 '''  const [before, draft] = comparisonRecords(beforeYaml, draftYaml);
+  const latest = latestYaml === beforeYaml ? before : parseConfig(readConfigDocument(latestYaml));''')
 
 
 def main() -> None:

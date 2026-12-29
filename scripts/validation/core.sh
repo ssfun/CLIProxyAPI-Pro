@@ -264,7 +264,8 @@ apply_validation_fixture_adjustments() {
   # Change test setup only, identically for candidate and baseline.
   for fixture_name in codex_live_media_loopback auth_manager_initialization pluginhost_unused_once targeted_oauth_waiter_cleanup \
     websocket_replay_cleanup websocket_home_registry_cleanup startup_model_catalog_isolation \
-    antigravity_refresh_cleanup openai_compat_publication websocket_prewarm_delivery; do
+    antigravity_refresh_cleanup openai_compat_publication websocket_prewarm_delivery \
+    pluginhost_late_cleanup issue7720_midstream_cancel; do
     fixture_patch="${repo_root}/scripts/validation/fixtures/${fixture_name}.patch"
     if git -C "${source_root}" apply --reverse --check "${fixture_patch}" >/dev/null 2>&1; then
       continue

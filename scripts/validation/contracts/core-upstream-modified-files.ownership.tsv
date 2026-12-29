@@ -6,6 +6,7 @@ internal/api/handlers/management/api_tools.go	generic-host-hook	auth-bound-http	
 internal/api/handlers/management/auth_files.go	must-remain-host-patch	native-auth-management	retain-native-auth-file-payload-and-model-fallback
 internal/api/handlers/management/auth_files_crud.go	generic-host-hook	auth-lifecycle	expose-auth-delete-callback-before-moving-runtime-state
 internal/api/handlers/management/auth_files_fields.go	generic-host-hook	auth-lifecycle	expose-auth-mutation-and-credential-replacement-callbacks
+internal/api/handlers/management/config_v8.go	upstream-generic-fix	config-v8	retire-when-upstream-repairs-invalid-replacement-keys
 internal/api/handlers/management/handler.go	must-remain-host-patch	management-auth	retain-management-session-and-host-lifecycle
 internal/api/handlers/management/plugin_quota.go	must-remain-host-patch	quota-management	share-pro-quota-fetch-persistence-across-v0-and-v8
 internal/api/handlers/management/plugin_quota_test.go	must-remain-host-patch	quota-management	initialize-pro-persistence-for-upstream-endpoint-fixture

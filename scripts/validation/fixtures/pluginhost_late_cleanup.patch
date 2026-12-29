@@ -1,0 +1,61 @@
+diff --git a/internal/pluginhost/host_test.go b/internal/pluginhost/host_test.go
+--- a/internal/pluginhost/host_test.go
++++ b/internal/pluginhost/host_test.go
+@@ -2953,10 +2953,12 @@
+ 		firstStarted:  make(chan struct{}),
+ 		firstRelease:  make(chan struct{}),
+ 		secondStarted: make(chan struct{}),
+ 	}
+ 	h := NewForTest(loader)
++	cleanupDone := make(chan struct{})
++	h.loadCleanupDoneHook = func() { close(cleanupDone) }
+ 	cfg := &config.Config{Plugins: config.PluginsConfig{
+ 		Enabled: true,
+ 		Dir:     makePluginDir(t, "alpha"),
+ 		Configs: enabledPluginConfigs("alpha"),
+ 	}}
+@@ -2987,14 +2989,11 @@
+ 		t.Fatal("replacement started a second load before the canceled load completed")
+ 	default:
+ 	}
+ 
+ 	close(loader.firstRelease)
+-	deadline := time.Now().Add(time.Second)
+-	for first.shutdown.Load() == 0 && time.Now().Before(deadline) {
+-		time.Sleep(time.Millisecond)
+-	}
++	waitForHostTestSignal(t, cleanupDone, "late plugin load cleanup")
+ 	if got := first.shutdown.Load(); got != 1 {
+ 		t.Fatalf("late client shutdown calls = %d, want 1", got)
+ 	}
+ 	if h.PluginBusy("alpha") || h.PluginLoaded("alpha") {
+ 		t.Fatal("late canceled client remained in the host")
+@@ -3010,10 +3009,12 @@
+ 		firstStarted:  make(chan struct{}),
+ 		firstRelease:  make(chan struct{}),
+ 		secondStarted: make(chan struct{}),
+ 	}
+ 	h := NewForTest(loader)
++	cleanupDone := make(chan struct{})
++	h.loadCleanupDoneHook = func() { close(cleanupDone) }
+ 	cfg := &config.Config{Plugins: config.PluginsConfig{
+ 		Enabled: true,
+ 		Dir:     makePluginDir(t, "alpha"),
+ 		Configs: enabledPluginConfigs("alpha"),
+ 	}}
+@@ -3034,14 +3035,11 @@
+ 	if got := loader.calls.Load(); got != 1 {
+ 		t.Fatalf("Open calls = %d, want one blocked loader", got)
+ 	}
+ 
+ 	close(loader.firstRelease)
+-	deadline := time.Now().Add(time.Second)
+-	for first.shutdown.Load() == 0 && time.Now().Before(deadline) {
+-		time.Sleep(time.Millisecond)
+-	}
++	waitForHostTestSignal(t, cleanupDone, "late plugin load cleanup")
+ 	if got := first.shutdown.Load(); got != 1 {
+ 		t.Fatalf("late client shutdown calls = %d, want one cleanup", got)
+ 	}
+ 	if h.PluginBusy("alpha") {
+ 		t.Fatal("PluginBusy(alpha) = true after blocked load cleanup")

@@ -6,6 +6,7 @@ internal/api/handlers/management/api_tools.go
 internal/api/handlers/management/auth_files.go
 internal/api/handlers/management/auth_files_crud.go
 internal/api/handlers/management/auth_files_fields.go
+internal/api/handlers/management/config_v8.go
 internal/api/handlers/management/handler.go
 internal/api/handlers/management/plugin_quota.go
 internal/api/handlers/management/plugin_quota_test.go

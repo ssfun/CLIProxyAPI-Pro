@@ -11,6 +11,7 @@ src/features/authFiles/components/AuthFileCard.tsx
 src/features/authFiles/components/AuthFileQuotaSection.tsx
 src/features/authFiles/constants.ts
 src/features/authFiles/uiState.ts
+src/features/config/hooks/useConfigDocument.ts
 src/features/dashboard/hooks/useDashboardOverview.ts
 src/features/providers/sheets/forms/useModelDiscovery.ts
 src/features/quota/QuotaPage.tsx
@@ -29,6 +30,7 @@ src/pages/SystemPage.tsx
 src/router/MainRoutes.tsx
 src/services/api/apiCall.ts
 src/services/api/client.ts
+src/services/api/configPatch.ts
 src/stores/useAuthStore.ts
 src/stores/useNotificationStore.ts
 src/stores/useQuotaStore.ts
