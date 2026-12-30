@@ -5843,14 +5843,39 @@ replace_once(
     'type StreamChunk struct {',
     'type StreamChunk struct {\n\t// ResultError records a known failure before delivery of its protocol payload.\n\tResultError error',
 )
-for payload in ('spaced', 'ensureColonSpacedJSON(line)', 'ensureColonSpacedJSON(lines[i])'):
-    old = 'case out <- cliproxyexecutor.StreamChunk{Payload: ' + payload + '}:'
-    # Only translated Claude SSE errors carry the retained failure.
-    new = 'case out <- aiStudioTranslatedChunk(' + payload + ', responseFormat, streamErr):'
-    replace_once(aistudio_executor, old, new)
+stream_text = read(aistudio_executor)
+old_payload_cases = sum(
+    stream_text.count('case out <- cliproxyexecutor.StreamChunk{Payload: ' + payload + '}:')
+    for payload in ('spaced', 'ensureColonSpacedJSON(line)', 'ensureColonSpacedJSON(lines[i])')
+)
+if old_payload_cases:
+    # Older upstream revisions send the payload directly. Only translated
+    # Claude SSE errors carry the retained failure.
+    for payload in ('spaced', 'ensureColonSpacedJSON(line)', 'ensureColonSpacedJSON(lines[i])'):
+        old = 'case out <- cliproxyexecutor.StreamChunk{Payload: ' + payload + '}:'
+        new = 'case out <- aiStudioTranslatedChunk(' + payload + ', responseFormat, streamErr):'
+        replace_once(aistudio_executor, old, new)
+else:
+    # v8.1.41 constructs a chunk before sending it. Preserve its terminal
+    # pairing and attach the retained translated error at that boundary.
+    marker = '\t\t\t\t\tPairedTerminalError: streamErr != nil && helps.IsTranslatedClaudeStreamErrorChunk(responseFormat, lines[i]),\n'
+    replacement = marker + '\t\t\t\t\tResultError:           aiStudioResultError(responseFormat, lines[i], streamErr),\n'
+    replace_all_exact(aistudio_executor, marker, replacement, 2)
+    marker = '\t\t\t\t\tPairedTerminalError: streamErr != nil && helps.IsTranslatedClaudeStreamErrorChunk(responseFormat, line),\n'
+    replacement = marker + '\t\t\t\t\tResultError:           aiStudioResultError(responseFormat, line, streamErr),\n'
+    replace_all_exact(aistudio_executor, marker, replacement, 1)
 insert_before(
     aistudio_executor, '// ExecuteStream performs a streaming request',
-    '''func aiStudioTranslatedChunk(payload []byte, format sdktranslator.Format, retained error) cliproxyexecutor.StreamChunk {
+    '''func aiStudioResultError(format sdktranslator.Format, payload []byte, retained error) error {
+	if retained != nil {
+		if _, ok := helps.TranslatedClaudeStreamErrorPayload(format, [][]byte{payload}); ok {
+			return retained
+		}
+	}
+	return nil
+}
+
+func aiStudioTranslatedChunk(payload []byte, format sdktranslator.Format, retained error) cliproxyexecutor.StreamChunk {
 	chunk := cliproxyexecutor.StreamChunk{Payload: payload}
 	if retained != nil {
 		if _, ok := helps.TranslatedClaudeStreamErrorPayload(format, [][]byte{payload}); ok {
