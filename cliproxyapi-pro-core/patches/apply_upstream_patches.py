@@ -1716,11 +1716,9 @@ replace_once(
 service_source = ROOT / 'sdk/cliproxy/service.go'
 replace_once(
     service_source,
-    '''\tconfigRuntimeMu        sync.Mutex
-\texecutorRegistrationMu sync.Mutex
+    '''\texecutorRegistrationMu sync.Mutex
 ''',
-    '''\tconfigRuntimeMu        sync.Mutex
-\texecutorRegistrationMu sync.Mutex
+    '''\texecutorRegistrationMu sync.Mutex
 \tauthModelCommitMu      sync.Mutex
 \tauthModelGenerations   map[string]uint64
 ''',
@@ -1889,7 +1887,7 @@ replace_once(
 ''',
     '''\tctx = s.beginAuthModelRegistration(ctx, a.ID)
 \tif !s.isCurrentAuthModelRegistration(ctx, a) {
-\t\treturn false
+\t\treturn false, nil
 \t}
 \tfence := newModelRegistrationFence(a, cfg)
 \ts.cancelStaleAntigravityProbes(a.ID)
@@ -2099,8 +2097,8 @@ server_options_source = ROOT / 'internal/api/server_options.go'
 add_go_import(server_options_source, '"' + import_path('internal/pluginhost') + '"\n', '\tproapp "' + import_path('internal/pro/app') + '"\n')
 replace_once(
     server_options_source,
-    '\tpluginHost            *pluginhost.Host\n',
-    '\tpluginHost            *pluginhost.Host\n\tproApp               *proapp.App\n',
+    '\tpluginHost                     *pluginhost.Host\n',
+    '\tpluginHost                     *pluginhost.Host\n\tproApp                        *proapp.App\n',
     'proApp               *proapp.App',
 )
 insert_before(
@@ -2121,21 +2119,21 @@ management_handler_source = ROOT / 'internal/api/handlers/management/handler.go'
 add_go_import(management_handler_source, '"' + import_path('internal/pluginhost') + '"\n', '\tproapp "' + import_path('internal/pro/app') + '"\n')
 replace_once(
     management_handler_source,
-    '\tpluginHost              *pluginhost.Host\n',
-    '\tpluginHost              *pluginhost.Host\n\tproApp                 *proapp.App\n',
+    '\tpluginHost                     *pluginhost.Host\n',
+    '\tpluginHost                     *pluginhost.Host\n\tproApp                        *proapp.App\n',
     'proApp                 *proapp.App',
 )
 add_go_import(management_handler_source, '"crypto/subtle"\n', '\t"crypto/sha256"\n\t"encoding/hex"\n')
 replace_once(
     management_handler_source,
-    '\tappliedReloadGeneration uint64\n',
+    '\tappliedReloadGeneration        uint64\n',
     '\tappliedReloadGeneration uint64\n\tconfigGeneration        uint64\n\tapiKeyConfigFingerprint string\n',
     'configGeneration        uint64',
 )
 replace_once(
     management_handler_source,
-    '\tproApp                 *proapp.App\n',
-    '\tproApp                 *proapp.App\n\tapiKeyRefsMu           sync.Mutex\n\tapiKeyRefs             map[string]apiKeyReference\n',
+    '\tproApp                        *proapp.App\n',
+    '\tproApp                        *proapp.App\n\tapiKeyRefsMu           sync.Mutex\n\tapiKeyRefs             map[string]apiKeyReference\n',
     'apiKeyRefs              map[string]apiKeyReference',
 )
 replace_once(
@@ -4493,8 +4491,7 @@ replace_all_exact(
 replace_once(
     claude_stream,
     '''\t\t\tif upstreamCompleted {
-\t\t\t\tcommitClaudeContinuity(diagnosticsState, upstreamMessageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
-\t\t\t\te.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, upstreamMessageID)
+\t\t\t\tcommitStreamContinuity(upstreamMessageID, "")
 \t\t\t}
 \t\t\treturn
 ''',
@@ -4510,8 +4507,7 @@ replace_once(
 replace_once(
     claude_stream,
     '''\t\tif upstreamCompleted {
-\t\t\tcommitClaudeContinuity(diagnosticsState, upstreamMessageID, helps.HeaderValueCaseInsensitive(httpResp.Header, "request-id"))
-\t\t\te.rememberClaudeOAuthToolAliases(body, oauthToolNamesReverseMap, upstreamMessageID)
+\t\t\tcommitStreamContinuity(upstreamMessageID, "")
 \t\t}
 \t}()
 ''',
@@ -6143,9 +6139,9 @@ handler = ROOT / 'internal/api/handlers/management/handler.go'
 add_go_import(handler, '"net/http"\n', '\t"net/url"\n')
 replace_once(
     handler,
-    '''\tpluginReleases          pluginReleaseCache
+    '''\tpluginReleases                 pluginReleaseCache
 ''',
-    '''\tpluginReleases          pluginReleaseCache
+    '''\tpluginReleases                 pluginReleaseCache
 \tproAuthMutationMu       sync.Mutex
 \tlifecycleContext        context.Context
 \tlifecycleCancel         context.CancelFunc
