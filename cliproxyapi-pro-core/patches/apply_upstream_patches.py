@@ -5164,7 +5164,13 @@ else:
         '\t\tif s.pluginHost == nil {\n'
         '\t\t\tembeddedusage.RegisterGinRoutes(mgmt.Group("/usage", s.mgmt.BindQuotaCacheIdentity))\n'
         '\t\t\tembeddedusage.RegisterDataManagementGinRoutes(mgmt.Group("/data"))\n'
-        '\t\t\tmgmt.GET("/usage-queue", s.mgmt.GetUsageQueue)\n'
+        '\t\t\tmgmt.GET("/usage-queue", func(c *gin.Context) {\n'
+        '\t\t\t\tif !redisqueue.Enabled() {\n'
+        '\t\t\t\t\tc.Status(http.StatusServiceUnavailable)\n'
+        '\t\t\t\t\treturn\n'
+        '\t\t\t\t}\n'
+        '\t\t\t\ts.mgmt.GetUsageQueue(c)\n'
+        '\t\t\t})\n'
         '\t\t\tmgmt.GET("/models", s.mgmt.GetManagementModels)\n'
         '\t\t\ts.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)\n'
         '\t\t}\n',
@@ -6125,7 +6131,11 @@ replace_once(
 )
 
 if '\t\tmgmt.GET("/config", s.mgmt.GetConfig)\n' in read(server_management) or '\t\tmgmt.GET("/plugins", s.mgmt.ListPlugins)\n' in read(server_management):
-    add_go_import(server_management, '"github.com/gin-gonic/gin"\n', '\t"' + import_path('internal/embeddedusage') + '"\n')
+    add_go_import(
+        server_management,
+        '"github.com/gin-gonic/gin"\n',
+        '\t"' + import_path('internal/embeddedusage') + '"\n\t"' + import_path('internal/redisqueue') + '"\n',
+    )
 
 replace_go_call_block(
     server_routes,
