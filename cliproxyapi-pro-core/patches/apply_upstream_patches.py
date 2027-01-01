@@ -5168,6 +5168,7 @@ else:
         '\t\t\t\tc.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})\n'
         '\t\t\t})\n'
         '\t\t\tmgmt.GET("/models", s.mgmt.GetManagementModels)\n'
+        '\t\t\ts.mgmt.RegisterAccountInspectionRoutes(mgmt)\n'
         '\t\t\ts.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)\n'
         '\t\t}\n',
         's.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)',
