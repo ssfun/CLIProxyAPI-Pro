@@ -5149,23 +5149,38 @@ queue_go_source('internal/client/codex/live/api_key_quota_relay_test.go')
 server = ROOT / 'internal/api/server.go'
 server_routes = ROOT / 'internal/api/server_routes.go'
 server_management = ROOT / 'internal/api/server_management.go'
-replace_once(
-    server_management,
-    '\t\tmgmt.POST("/api-call", s.mgmt.APICall)\n',
-    '\t\tmgmt.POST("/api-call", s.mgmt.APICall)\n\t\tmgmt.GET("/models", s.mgmt.GetManagementModels)\n\t\ts.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)\n',
-    's.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)',
-)
+if '\t\tmgmt.POST("/api-call", s.mgmt.APICall)\n' in read(server_management):
+    replace_once(
+        server_management,
+        '\t\tmgmt.POST("/api-call", s.mgmt.APICall)\n',
+        '\t\tmgmt.POST("/api-call", s.mgmt.APICall)\n\t\tmgmt.GET("/models", s.mgmt.GetManagementModels)\n\t\ts.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)\n',
+        's.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)',
+    )
+else:
+    insert_before(
+        server_management,
+        '\t}\n\tif s.pluginHost != nil {\n',
+        '\t\t// Pro-owned legacy management routes remain available when no plugin host claims the v0 namespace.\n'
+        '\t\tif s.pluginHost == nil {\n'
+        '\t\t\tembeddedusage.RegisterGinRoutes(mgmt.Group("/usage", s.mgmt.BindQuotaCacheIdentity))\n'
+        '\t\t\tembeddedusage.RegisterDataManagementGinRoutes(mgmt.Group("/data"))\n'
+        '\t\t\tmgmt.GET("/models", s.mgmt.GetManagementModels)\n'
+        '\t\t\ts.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)\n'
+        '\t\t}\n',
+        's.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)',
+    )
 auth_files = ROOT / 'internal/api/handlers/management/auth_files.go'
 auth_files_fields = ROOT / 'internal/api/handlers/management/auth_files_fields.go'
 api_tools = ROOT / 'internal/api/handlers/management/api_tools.go'
 api_tools_executor_proxy_test = ROOT / 'internal/api/handlers/management/api_tools_executor_proxy_test.go'
 routing_policy = ROOT / 'internal/api/handlers/management/routing_policy.go'
 routing_policy_test = ROOT / 'internal/api/handlers/management/routing_policy_test.go'
-replace_once(
-    server_management,
-    '\t\tmgmt.GET("/latest-version", s.mgmt.GetLatestVersion)\n',
-    '\t\tmgmt.GET("/latest-version", s.mgmt.GetLatestVersion)\n\t\tmgmt.POST("/management-panel/check-update", s.mgmt.PostCheckManagementPanelUpdate)\n',
-)
+if '\t\tmgmt.GET("/latest-version", s.mgmt.GetLatestVersion)\n' in read(server_management):
+    replace_once(
+        server_management,
+        '\t\tmgmt.GET("/latest-version", s.mgmt.GetLatestVersion)\n',
+        '\t\tmgmt.GET("/latest-version", s.mgmt.GetLatestVersion)\n\t\tmgmt.POST("/management-panel/check-update", s.mgmt.PostCheckManagementPanelUpdate)\n',
+    )
 for source_name in ACCOUNT_INSPECTION_SOURCE_FILES:
     source = Path(__file__).resolve().parent / source_name
     source_text = re.sub(r'github\.com/router-for-me/CLIProxyAPI/v\d+', MODULE_PATH, read_text(source))
@@ -6108,7 +6123,8 @@ replace_once(
     'func AppendAPIWebsocketResponse(ctx context.Context, cfg *config.Config, payload []byte) {\n\trequestmeta.ObserveUpstreamResponse',
 )
 
-add_go_import(server_management, '"github.com/gin-gonic/gin"\n', '\t"' + import_path('internal/embeddedusage') + '"\n')
+if '\t\tmgmt.GET("/config", s.mgmt.GetConfig)\n' in read(server_management) or '\t\tmgmt.GET("/plugins", s.mgmt.ListPlugins)\n' in read(server_management):
+    add_go_import(server_management, '"github.com/gin-gonic/gin"\n', '\t"' + import_path('internal/embeddedusage') + '"\n')
 
 replace_go_call_block(
     server_routes,
@@ -6119,9 +6135,12 @@ replace_go_call_block(
 ''',
     'c.Redirect(http.StatusTemporaryRedirect, "/management.html")',
 )
-replace_once(
-    server_management,
-    '''\t{
+if '''\t{
+\t\tmgmt.GET("/config", s.mgmt.GetConfig)
+''' in read(server_management):
+    replace_once(
+        server_management,
+        '''\t{
 \t\tmgmt.GET("/config", s.mgmt.GetConfig)
 ''',
     '''\t{
@@ -6130,18 +6149,20 @@ replace_once(
 
 \t\tmgmt.GET("/config", s.mgmt.GetConfig)
 ''',
-)
-replace_once(
-    server_management,
-    '''\t\tmgmt.POST("/api-call", s.mgmt.APICall)\n''',
+    )
+if '''\t\tmgmt.POST("/api-call", s.mgmt.APICall)\n''' in read(server_management):
+    replace_once(
+        server_management,
+        '''\t\tmgmt.POST("/api-call", s.mgmt.APICall)\n''',
 	'''\t\tmgmt.POST("/api-call", s.mgmt.APICall)\n\t\tmgmt.POST("/auth-files/test", s.mgmt.TestAuthFileConnection)\n\t\ts.mgmt.RegisterAccountInspectionRoutes(mgmt)\n\t\ts.mgmt.RegisterRoutingPolicyRoutes(mgmt)\n\t\ts.mgmt.RegisterProFeatureRoutes(mgmt)\n''',
-)
+    )
 
-replace_once(
-    server_management,
-    '\t\tmgmt.POST("/quota/fetch", s.mgmt.FetchCredentialQuota)\n',
-    '\t\tmgmt.POST("/quota/fetch", s.mgmt.FetchProPluginQuota)\n',
-)
+if '\t\tmgmt.POST("/quota/fetch", s.mgmt.FetchCredentialQuota)\n' in read(server_management):
+    replace_once(
+        server_management,
+        '\t\tmgmt.POST("/quota/fetch", s.mgmt.FetchCredentialQuota)\n',
+        '\t\tmgmt.POST("/quota/fetch", s.mgmt.FetchProPluginQuota)\n',
+    )
 
 # Both API generations use plugin-scoped GET/POST routes. Keep the upstream
 # request parsing and URL selection, then share Pro normalization and persistence.
