@@ -4265,11 +4265,11 @@ replace_once(
 \t\t}
 ''',
 )
-replace_once(
+replace_all_exact(
     claude_execute,
     '\t\tstreamUsage.Publish(ctx, reporter)\n',
     '\t\tresponseUsageBuffer.Publish(ctx, reporter)\n',
-    'responseUsageBuffer.Publish(ctx, reporter)',
+    expected_count=2,
 )
 # Keep the replacement scoped to the translator call. Upstream may insert
 # response-format post-processing between translation and response assembly,
@@ -4351,23 +4351,22 @@ replace_once(
 )
 
 # Preserve the upstream diagnostic when the translator supplies patch state.
-patch_error = 'statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage, diagnostic: patch.Diagnostic}'
+# Recent upstream versions added a summary-specific branch to this block.
+# Inject handling for translator errors before that native branch so its
+# request-scoped compaction behavior remains intact.
 replace_once(
     openai_compat_execute,
     '''\tif helps.ApplyPatchTranslationError(param) != nil || len(out) == 0 {
-\t\treturn cliproxyexecutor.Response{}, %s
-\t}
-''' % patch_error,
-    '''\tif errTranslate == nil && (helps.ApplyPatchTranslationError(param) != nil || len(out) == 0) {
-\t\terrTranslate = %s
-\t}
-\tif errTranslate != nil {
+''',
+    '''\tif errTranslate != nil {
 \t\terr = errTranslate
+\t\thelps.RecordAPIResponseError(ctx, e.cfg, err)
 \t\treporter.PublishFailureWithDetail(ctx, helps.ParseOpenAIUsage(body), err)
 \t\treturn resp, err
 \t}
-''' % patch_error,
-    'errTranslate == nil && (helps.ApplyPatchTranslationError(param)',
+\tif helps.ApplyPatchTranslationError(param) != nil || len(out) == 0 {
+''',
+    'if errTranslate != nil {',
 )
 insert_before(
     openai_compat_execute,
@@ -4472,6 +4471,9 @@ replace_all_exact(
     'responseUsageBuffer.ObserveClaudeSSEEvent(',
     2,
 )
+claude_execute_text = read(claude_execute)
+claude_execute_text = claude_execute_text.replace('streamUsage.PublishFailure(', 'responseUsageBuffer.PublishFailure(')
+write(claude_execute, claude_execute_text)
 
 claude_stream = ROOT / 'internal/runtime/executor/claude_executor_stream.go'
 # Cancellation classification lives in the same-package Pro terminal helper.
@@ -4488,9 +4490,14 @@ replace_all_exact(
     'usageBuffer.ObserveClaudeStream(line)',
     2,
 )
-replace_once(
-    claude_stream,
-    '''\t\t\tif upstreamCompleted {
+if '''\t\t\tif upstreamCompleted {
+\t\t\t\tcommitStreamContinuity(upstreamMessageID, "")
+\t\t\t}
+\t\t\treturn
+''' in read(claude_stream):
+    replace_once(
+        claude_stream,
+        '''\t\t\tif upstreamCompleted {
 \t\t\t\tcommitStreamContinuity(upstreamMessageID, "")
 \t\t\t}
 \t\t\treturn
@@ -4503,10 +4510,15 @@ replace_once(
 \t\t\treturn
 ''',
     'terminal.publishSuccess(&usageBuffer)\n\t\t\treturn',
-)
-replace_once(
-    claude_stream,
-    '''\t\tif upstreamCompleted {
+    )
+if '''\t\tif upstreamCompleted {
+\t\t\tcommitStreamContinuity(upstreamMessageID, "")
+\t\t}
+\t}()
+''' in read(claude_stream):
+    replace_once(
+        claude_stream,
+        '''\t\tif upstreamCompleted {
 \t\t\tcommitStreamContinuity(upstreamMessageID, "")
 \t\t}
 \t}()
@@ -4519,7 +4531,7 @@ replace_once(
 \t}()
 ''',
     'terminal.publishSuccess(&usageBuffer)\n\t}()',
-)
+    )
 claude_failure_helpers_old = '''\t\tvar streamUsage helps.StreamUsageBuffer
 \t\tdefer streamUsage.Publish(ctx, reporter)
 \t\temitCancellation := func(cause error) bool {
@@ -4555,6 +4567,7 @@ claude_failure_helpers_old = '''\t\tvar streamUsage helps.StreamUsageBuffer
 \t\t}
 '''
 claude_terminal_init = '''\t\tvar usageBuffer helps.StreamUsageBuffer
+\t\tdefer usageBuffer.Publish(ctx, reporter)
 \t\tterminal := claudeStreamTerminal{
 \t\t\tctx: ctx, cfg: e.cfg, reporter: reporter, out: out,
 \t\t\tstatusCode: httpResp.StatusCode, fastRequest: fastRequest,
@@ -4584,8 +4597,9 @@ replace_once(
 )
 stream_text = read(claude_stream)
 restore_failure_call = 'emitResponseError(fmt.Errorf("restore Claude OAuth tool name from streaming response: %w", errRestore))'
-if stream_text.count(restore_failure_call) != 2:
-    raise SystemExit('expected two Claude stream restore failure calls')
+restore_failure_count = stream_text.count(restore_failure_call)
+if restore_failure_count not in (1, 2):
+    raise SystemExit(f'expected one or two Claude stream restore failure calls, found {restore_failure_count}')
 stream_text = stream_text.replace(
     restore_failure_call,
     'terminal.emitResponseError(&usageBuffer, fmt.Errorf("restore Claude OAuth tool name from streaming response: %w", errRestore))',
@@ -4602,9 +4616,30 @@ cancellation_replacement = '''				if len(bytes.TrimSpace(line)) == 0 {
 						return
 					}
 '''
-if stream_text.count(cancellation_block) != 1:
-    raise SystemExit('expected native Claude event flush cancellation block')
-stream_text = stream_text.replace(cancellation_block, cancellation_replacement, 1)
+if stream_text.count(cancellation_block) == 1:
+    stream_text = stream_text.replace(cancellation_block, cancellation_replacement, 1)
+else:
+    cancellation_block_with_flush_error = '''\t\t\t\t\tif !flushEvent() {
+\t\t\t\t\t\tif flushErr != nil {
+\t\t\t\t\t\t\temitResponseError(flushErr)
+\t\t\t\t\t\t} else {
+\t\t\t\t\t\t\temitCancellation(ctx.Err())
+\t\t\t\t\t\t}
+\t\t\t\t\t\treturn
+\t\t\t\t\t}
+'''
+    cancellation_replacement_with_flush_error = '''\t\t\t\t\tif !flushEvent() {
+\t\t\t\t\t\tif flushErr != nil {
+\t\t\t\t\t\t\tterminal.emitResponseError(&usageBuffer, flushErr)
+\t\t\t\t\t\t} else {
+\t\t\t\t\t\t\tterminal.publishCancellation(&usageBuffer, ctx.Err())
+\t\t\t\t\t\t}
+\t\t\t\t\t\treturn
+\t\t\t\t\t}
+'''
+    if stream_text.count(cancellation_block_with_flush_error) != 1:
+        raise SystemExit('expected native Claude event flush cancellation block')
+    stream_text = stream_text.replace(cancellation_block_with_flush_error, cancellation_replacement_with_flush_error, 1)
 final_flush_block = '''			if !flushEvent() {
 				emitCancellation(ctx.Err())
 				return
@@ -4615,9 +4650,30 @@ final_flush_replacement = '''			if !flushEvent() {
 				return
 			}
 '''
-if stream_text.count(final_flush_block) != 1:
-    raise SystemExit('expected native Claude final flush cancellation block')
-stream_text = stream_text.replace(final_flush_block, final_flush_replacement, 1)
+if stream_text.count(final_flush_block) == 1:
+    stream_text = stream_text.replace(final_flush_block, final_flush_replacement, 1)
+else:
+    final_flush_block_with_guard = '''\t\t\tif scanner.Err() == nil && !flushEvent() {
+\t\t\t\tif flushErr != nil {
+\t\t\t\t\temitResponseError(flushErr)
+\t\t\t\t} else {
+\t\t\t\t\temitCancellation(ctx.Err())
+\t\t\t\t}
+\t\t\t\treturn
+\t\t\t}
+'''
+    final_flush_replacement_with_guard = '''\t\t\tif scanner.Err() == nil && !flushEvent() {
+\t\t\t\tif flushErr != nil {
+\t\t\t\t\tterminal.emitResponseError(&usageBuffer, flushErr)
+\t\t\t\t} else {
+\t\t\t\t\tterminal.publishCancellation(&usageBuffer, ctx.Err())
+\t\t\t\t}
+\t\t\t\treturn
+\t\t\t}
+'''
+    if stream_text.count(final_flush_block_with_guard) != 1:
+        raise SystemExit('expected native Claude final flush cancellation block')
+    stream_text = stream_text.replace(final_flush_block_with_guard, final_flush_replacement_with_guard, 1)
 translated_cancellation_block = '''					if !upstreamCompleted {
 						emitCancellation(ctx.Err())
 					}
@@ -4630,9 +4686,8 @@ translated_cancellation_replacement = '''					if !upstreamCompleted {
 					}
 					return
 '''
-if stream_text.count(translated_cancellation_block) != 1:
-    raise SystemExit('expected translated Claude output cancellation block')
-stream_text = stream_text.replace(translated_cancellation_block, translated_cancellation_replacement, 1)
+if stream_text.count(translated_cancellation_block) == 1:
+    stream_text = stream_text.replace(translated_cancellation_block, translated_cancellation_replacement, 1)
 native_scanner_outcome = '''				if emitCancellation(scanner.Err()) {
 					return
 				}
@@ -4703,6 +4758,22 @@ translated_scanner_replacement = '''			errScan := scanner.Err()
 if stream_text.count(translated_scanner_outcome) != 1:
     raise SystemExit('expected translated Claude scanner outcome block')
 stream_text = stream_text.replace(translated_scanner_outcome, translated_scanner_replacement, 1)
+# Newer upstream stream paths use the continuity terminal helper directly in
+# branches that were previously covered by the local closures.
+stream_text = stream_text.replace(
+    'emitResponseError(errors.New("Claude continuity stream completion exceeds buffer limit"))',
+    'terminal.emitResponseError(&usageBuffer, errors.New("Claude continuity stream completion exceeds buffer limit"))',
+)
+stream_text = stream_text.replace(
+    'emitCancellation(ctx.Err())',
+    'terminal.publishCancellation(&usageBuffer, ctx.Err())',
+)
+stream_text = stream_text.replace(
+    'streamUsage.PublishFailure(ctx, reporter, errEmpty)',
+    'usageBuffer.PublishFailure(ctx, reporter, errEmpty)',
+)
+if 'errors.' in stream_text and '\t"errors"\n' not in stream_text:
+    stream_text = stream_text.replace('import (\n', 'import (\n\t"errors"\n', 1)
 write(claude_stream, stream_text)
 # Preserve upstream captured-identity context while preparing Pro usage fields.
 replace_once(
