@@ -5160,8 +5160,8 @@ else:
     insert_before(
         server_management,
         '\t}\n\tif s.pluginHost != nil {\n',
-        '\t\t// Pro-owned legacy management routes remain available when no plugin host claims the v0 namespace.\n'
-        '\t\tif s.pluginHost == nil {\n'
+        '\t\t// Pro-owned legacy routes remain available when no enabled plugin claims the v0 namespace.\n'
+        '\t\tif s.pluginHost == nil || len(s.pluginHost.EnabledPluginIDs()) == 0 {\n'
         '\t\t\tembeddedusage.RegisterGinRoutes(mgmt.Group("/usage", s.mgmt.BindQuotaCacheIdentity))\n'
         '\t\t\tembeddedusage.RegisterDataManagementGinRoutes(mgmt.Group("/data"))\n'
         '\t\t\tmgmt.GET("/usage-queue", func(c *gin.Context) {\n'
