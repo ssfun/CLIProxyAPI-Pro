@@ -5165,7 +5165,7 @@ else:
         '\t\t\tembeddedusage.RegisterGinRoutes(mgmt.Group("/usage", s.mgmt.BindQuotaCacheIdentity))\n'
         '\t\t\tembeddedusage.RegisterDataManagementGinRoutes(mgmt.Group("/data"))\n'
         '\t\t\tmgmt.GET("/usage-queue", func(c *gin.Context) {\n'
-        '\t\t\t\tc.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage queue unavailable"})\n'
+        '\t\t\t\tc.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})\n'
         '\t\t\t})\n'
         '\t\t\tmgmt.GET("/models", s.mgmt.GetManagementModels)\n'
         '\t\t\ts.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)\n'
