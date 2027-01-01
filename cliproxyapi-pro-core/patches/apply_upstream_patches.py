@@ -2435,7 +2435,7 @@ server_routes_source = ROOT / 'internal/api/server_routes.go'
 replace_once(
     server_routes_source,
     '\ts.engine.GET("/management.html", s.serveManagementControlPanel)\n',
-    '\ts.engine.GET("/management.html", s.serveManagementControlPanel)\n\ts.registerSelfQueryRoutes()\n',
+    '\ts.engine.GET("/management.html", s.serveManagementControlPanel)\n\tif s.pluginHost == nil {\n\t\ts.registerSelfQueryRoutes()\n\t}\n',
     's.registerSelfQueryRoutes()',
 )
 routes_text = read(server_routes_source)
@@ -5164,6 +5164,7 @@ else:
         '\t\tif s.pluginHost == nil {\n'
         '\t\t\tembeddedusage.RegisterGinRoutes(mgmt.Group("/usage", s.mgmt.BindQuotaCacheIdentity))\n'
         '\t\t\tembeddedusage.RegisterDataManagementGinRoutes(mgmt.Group("/data"))\n'
+        '\t\t\tmgmt.GET("/usage-queue", s.mgmt.GetUsageQueue)\n'
         '\t\t\tmgmt.GET("/models", s.mgmt.GetManagementModels)\n'
         '\t\t\ts.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)\n'
         '\t\t}\n',
