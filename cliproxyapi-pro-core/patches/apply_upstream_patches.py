@@ -5160,17 +5160,18 @@ else:
     insert_before(
         server_management,
         '\t}\n\tif s.pluginHost != nil {\n',
-        '\t\t// Pro-owned legacy routes remain available when no enabled plugin claims the v0 namespace.\n'
-        '\t\tif s.pluginHost == nil || len(s.pluginHost.EnabledPluginIDs()) == 0 {\n'
-        '\t\t\tembeddedusage.RegisterGinRoutes(mgmt.Group("/usage", s.mgmt.BindQuotaCacheIdentity))\n'
-        '\t\t\tembeddedusage.RegisterDataManagementGinRoutes(mgmt.Group("/data"))\n'
-        '\t\t\tmgmt.GET("/usage-queue", func(c *gin.Context) {\n'
-        '\t\t\t\tc.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})\n'
-        '\t\t\t})\n'
-        '\t\t\tmgmt.GET("/models", s.mgmt.GetManagementModels)\n'
-        '\t\t\ts.mgmt.RegisterAccountInspectionRoutes(mgmt)\n'
-        '\t\t\ts.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)\n'
-        '\t\t}\n',
+        '\t\t// Pro-owned legacy routes remain available alongside enabled plugins.\n'
+        '\t\tembeddedusage.RegisterGinRoutes(mgmt.Group("/usage", s.mgmt.BindQuotaCacheIdentity))\n'
+        '\t\tembeddedusage.RegisterDataManagementGinRoutes(mgmt.Group("/data"))\n'
+        '\t\tmgmt.GET("/config", s.mgmt.GetConfig)\n'
+        '\t\tmgmt.GET("/config.yaml", s.mgmt.GetConfigYAML)\n'
+        '\t\tmgmt.PUT("/config.yaml", s.mgmt.PutConfigYAML)\n'
+        '\t\tmgmt.GET("/usage-queue", func(c *gin.Context) {\n'
+        '\t\t\tc.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage service is not available"})\n'
+        '\t\t})\n'
+        '\t\tmgmt.GET("/models", s.mgmt.GetManagementModels)\n'
+        '\t\ts.mgmt.RegisterAccountInspectionRoutes(mgmt)\n'
+        '\t\ts.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)\n',
         's.mgmt.RegisterAPIKeyPolicyRoutes(mgmt)',
     )
 auth_files = ROOT / 'internal/api/handlers/management/auth_files.go'
