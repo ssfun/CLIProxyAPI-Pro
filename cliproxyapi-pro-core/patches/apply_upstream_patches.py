@@ -5161,7 +5161,7 @@ else:
         server_management,
         '\t}\n\tif s.pluginHost != nil {\n',
         '\t\t// Pro-owned legacy routes remain available when no enabled plugin claims the v0 namespace.\n'
-        '\t\tif s.pluginHost != nil && len(s.pluginHost.EnabledPluginIDs()) == 0 {\n'
+        '\t\tif s.pluginHost == nil || len(s.pluginHost.EnabledPluginIDs()) == 0 {\n'
         '\t\tembeddedusage.RegisterGinRoutes(mgmt.Group("/usage", s.mgmt.BindQuotaCacheIdentity))\n'
         '\t\tembeddedusage.RegisterDataManagementGinRoutes(mgmt.Group("/data"))\n'
         '\t\tif s.pluginHost != nil {\n'
